@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Optimizador de Rutas CFE Valles</title>
+
+    <!-- Librerías externas -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+    <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div id="app">
+        <aside class="panel" id="panel">
+
+            <!-- Header Elegante -->
+            <div class="header">
+                <h1>Optimizador de Rutas CFE Valles</h1>
+                <small>Optimización inteligente de visitas a medidores • v1.3.8</small>
+            </div>
+
+            <!-- Carga de Archivo -->
+            <div class="group">
+                <div class="uploader">
+                    <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" />
+                    <div class="hint">
+                        Columnas esperadas (sin importar mayúsculas/acentos/espacios):<br>
+                        <code>Rpu, Cuenta, Nombre, Direccion, Medidor, CodigoMedidor, LoteMedidor, Anomalia, Observacion, LATITUD, LONGITUD</code><br>
+                        <b>Caminata (opcionales):</b> <code>WALK_M</code> o <code>WALK_KM</code>. Se suma ida y vuelta.
+                    </div>
+                    <div class="row">
+                        <button id="btnClearMap" class="btn">🗑 Limpiar Mapa</button>
+                        <button id="btnResetView" class="btn">🔍 Enfocar Vista</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Leyenda y Filtros -->
+            <div class="group">
+                <strong>Colores por Anomalía</strong>
+                <div class="legend" id="legend"></div>
+
+                <div class="walk-legend">
+                    <span class="walk-swatch"></span> Tramo a pie (ida y vuelta) — línea discontinua naranja
+                </div>
+
+                <div class="search">
+                    <input type="search" id="q" placeholder="Buscar por RPU, Nombre o Dirección" />
+                    <button id="btnClear" class="btn">✕</button>
+                </div>
+
+                <div class="search">
+                    <input type="search" id="qMedidor" placeholder="Buscar por Código de Medidor" />
+                    <button id="btnMedidorGo" class="btn">Ir</button>
+                </div>
+
+                <div class="row">
+                    <strong>Filtrar por Anomalía:</strong>
+                    <button id="btnToggleAll" class="btn small">(De)seleccionar todas</button>
+                </div>
+
+                <div id="filters" class="filter-group"></div>
+                <div class="meta"><span id="count"></span> <span id="drops"></span></div>
+            </div>
+
+            <hr>
+
+            <!-- Generación de Viajes -->
+            <div class="group">
+                <b>Generación de viajes (cap 390 min/día incluye regreso)</b>
+                <div class="kv">
+                    <div><b>Origen</b></div>
+                    <div>Lat <code id="latOrigin">21.981055</code>, Lon <code id="lonOrigin">-98.998532</code></div>
+                    <div><b>Vehículo</b></div>
+                    <div><code>OSRM (driving)</code> &nbsp; <span class="status" id="osrmStatus">listo</span></div>
+                </div>
+
+                <div class="kv">
+                    <label for="walkSpeed">Velocidad a pie (km/h)</label>
+                    <input id="walkSpeed" type="number" step="0.1" min="1" value="3.5">
+                </div>
+                <div class="kv">
+                    <label for="walkDefault">Distancia a pie por defecto (m, solo ida)</label>
+                    <input id="walkDefault" type="number" step="1" value="0"
+                        placeholder="0 = usar columnas WALK_M/WALK_KM">
+                </div>
+                <div class="kv">
+                    <label for="dwell">Dwell por punto (min)</label>
+                    <input id="dwell" type="number" step="0.5" value="2">
+                </div>
+
+                <div class="row" style="margin-top:12px;">
+                    <label class="pill opt"><input type="checkbox" id="cb2opt" checked> Usar 2‑opt</label>
+                </div>
+
+                <div class="row" style="margin-top:12px;">
+                    <button id="btnBuildTrips" class="btn primary">🚀 Generar viajes (OSRM)</button>
+                    <button id="btnExportTripsCSV" class="btn" disabled>📥 Exportar CSV</button>
+                    <button id="btnExportTripsGJ" class="btn" disabled>📍 Exportar GeoJSON</button>
+                    <button id="btnExportPDF" class="btn" disabled>📄 Exportar PDF</button>
+                    <button id="btnStartGPSNavigation" class="btn" disabled>📍 Iniciar Navegación GPS</button>
+
+                    <details class="adv">
+                        <summary>⚙️ Opciones Avanzadas</summary>
+                        <div class="kv" style="margin-top:12px;">
+                            <div><label for="concurrency">Concurrencia OSRM</label></div>
+                            <input id="concurrency" type="number" min="1" max="16" value="8">
+
+                            <div><label for="usePhases">Plan en 2 fases (Haversine → OSRM)</label></div>
+                            <input id="usePhases" type="checkbox" checked>
+
+                            <div><label for="useK">Usar vecindario K‑vecinos (2‑opt)</label></div>
+                            <input id="useK" type="checkbox" checked>
+
+                            <div><label for="kValue">K (vecinos por nodo)</label></div>
+                            <input id="kValue" type="number" min="3" max="50" value="10">
+
+                            <div><label for="useTable">Usar OSRM Table</label></div>
+                            <input id="useTable" type="checkbox">
+
+                            <div><label for="optIterMax">Iteraciones máx. 2‑opt</label></div>
+                            <input id="optIterMax" type="number" min="50" max="2000" value="300">
+
+                            <div><label for="optTimeMs">Límite de tiempo 2‑opt (ms)</label></div>
+                            <input id="optTimeMs" type="number" min="100" max="60000" value="2500">
+
+                            <button id="btnClearCache" class="btn small">Limpiar Cache OSRM</button>
+                        </div>
+                    </details>
+                </div>
+
+                <!-- Progreso -->
+                <div class="group">
+                    <b>Progreso del cálculo (OSRM)</b>
+                    <div id="progressWrap">
+                        <div id="progressBar">
+                            <div id="progressFill"></div>
+                        </div>
+                        <div id="progressText">0 / 0 — ETA …</div>
+                    </div>
+                    <div id="stats"></div>
+                    <div id="etaChartWrap">
+                        <div class="etaLabel">ETA (estimado) en tiempo real</div>
+                        <canvas id="etaCanvas" width="540" height="80"></canvas>
+                    </div>
+                    <div id="summaryTrips" class="meta"></div>
+                    <div id="daysPanel" class="filter-group"></div>
+                </div>
+        </aside>
+
+        <main id="map"></main>
+
+        <!-- ==================== PANTALLA DE NAVEGACIÓN GPS ==================== -->
+<div id="navigationScreen" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #0a0a0a; color: white; z-index: 10000; flex-direction: column; font-family: system-ui, -apple-system, sans-serif;">
+
+    <!-- HEADER -->
+    <div style="background: #00A651; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 12px rgba(0,0,0,0.3); flex-shrink: 0;">
+        <div>
+            <h2 style="margin: 0; font-size: 1.35rem; font-weight: 700;">Ruta en Progreso</h2>
+            <p id="navCurrent" style="margin: 4px 0 0 0; opacity: 0.9; font-size: 0.95rem;"></p>
+        </div>
+        <button onclick="window.stopGPSNavigation()" style="background: #ff3b30; color: white; border: none; padding: 10px 20px; border-radius: 9999px; font-weight: 600; cursor: pointer; font-size: 0.9rem; transition: 0.2s;">
+            ✕ Finalizar Ruta
+        </button>
+    </div>
+
+    <!-- SELECTOR DE DÍAS -->
+    <div style="background: #1a1a1a; padding: 10px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #333; flex-shrink: 0;">
+        <label style="font-size: 0.85rem; opacity: 0.7; font-weight: 500;">📅 Día:</label>
+        <select id="navDaySelect" style="background: #2a2a2a; color: white; border: 1px solid #444; padding: 6px 14px; border-radius: 8px; font-size: 0.9rem; cursor: pointer; outline: none; min-width: 140px;">
+            <!-- Se llenará dinámicamente desde JavaScript -->
+        </select>
+        <div style="flex: 1;"></div>
+        <div id="navETA" style="font-size: 0.9rem; font-weight: 600; color: #60a5fa; background: #1a2a3a; padding: 4px 12px; border-radius: 999px;">
+            ⏱️ ETA: --
+        </div>
+    </div>
+
+    <!-- MAPA -->
+    <div id="mapNav" style="flex: 1; position: relative; background: #111; min-height: 200px;"></div>
+
+    <!-- INSTRUCCIONES Y CONTROLES -->
+    <div style="padding: 16px 20px 20px 20px; background: #111; border-top: 1px solid #333; flex-shrink: 0;">
+
+        <!-- Instrucción principal -->
+        <div id="navInstruction" style="font-size: 1.3rem; line-height: 1.4; font-weight: 500; min-height: 80px; background: rgba(255,255,255,0.06); padding: 16px 18px; border-radius: 14px; box-shadow: inset 0 2px 8px rgba(0,0,0,0.4); border-left: 4px solid #00A651; display: flex; align-items: center;">
+            <span style="opacity: 0.5;">🔄 Cargando instrucciones...</span>
+        </div>
+
+        <!-- Barra inferior: Distancia + Contador -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px;">
+            <div id="navDistance" style="font-size: 1.2rem; font-weight: 700; color: #34d399; background: rgba(52, 211, 153, 0.1); padding: 4px 16px; border-radius: 999px;">
+                📏 0 m
+            </div>
+            <div style="text-align: right; font-size: 0.9rem; opacity: 0.7; background: rgba(255,255,255,0.05); padding: 4px 14px; border-radius: 999px;">
+                Paso <strong id="stepCounter">1</strong> de <strong id="totalSteps">13</strong>
+            </div>
+        </div>
+
+        <!-- Botón de pausa/reanudar (opcional) -->
+        <div style="display: flex; gap: 10px; margin-top: 12px; justify-content: center;">
+            <button id="btnPauseNavigation" style="background: #333; color: #ccc; border: none; padding: 8px 24px; border-radius: 9999px; font-weight: 500; cursor: pointer; font-size: 0.85rem; transition: 0.2s; flex: 1;">
+                ⏸️ Pausar
+            </button>
+            <button id="btnResumeNavigation" style="background: #00A651; color: white; border: none; padding: 8px 24px; border-radius: 9999px; font-weight: 500; cursor: pointer; font-size: 0.85rem; transition: 0.2s; flex: 1; display: none;">
+                ▶️ Reanudar
+            </button>
+        </div>
+    </div>
+
+</div>
+
+        <script src="script.js"></script>
+</body>
+
+</html>
