@@ -1301,7 +1301,7 @@ if (btnBuildTrips) {
                         lon: n.lon,
                         walkKm2: n.walkKm2 || 0
                     })),
-                    dwell_min: parseFloat(dwellEl.value) || 2,
+                    dwell_min: parseFloat(dwellEl.value) || 0.25,
                     budget_min: 390,
                     speed_kmh: 50
                 })
