@@ -53,7 +53,7 @@ const progressFill       = document.getElementById('progressFill');
 const progressText       = document.getElementById('progressText');
 const statsEl            = document.getElementById('stats');
 const etaCanvas          = document.getElementById('etaCanvas');
-const ctx                = etaCanvas.getContext('2d');
+const ctx                = etaCanvas ? etaCanvas.getContext('2d') : null;
 
 const concurrencyEl      = document.getElementById('concurrency');
 const usePhasesEl        = document.getElementById('usePhases');
@@ -81,6 +81,8 @@ let allMarkers = [];
 let anomalies  = new Set();
 
 const tripLayers = new Map();
+let liveLayer = null;   // capa temporal mientras se dibuja
+
 const walkLayers = new Map();
 
 const osrmCacheMem = new Map();
@@ -178,8 +180,8 @@ const normalize = s => (s || '').toString()
    ========================================================= */
 function progressReset() {
     prog.total = 0; prog.done = 0; prog.t0 = Date.now(); prog.etaHist = [];
-    progressFill.style.width = '0%';
-    progressText.textContent = '0 / 0 — ETA …';
+    if (progressFill) progressFill.style.width = '0%';
+    if (progressText) progressText.textContent = '0 / 0 — ETA …';
     drawETA();
 }
 
@@ -203,6 +205,7 @@ function progressRender() {
 }
 
 function drawETA() {
+    if (!ctx || !etaCanvas) return;
     const w = etaCanvas.width, h = etaCanvas.height;
     ctx.clearRect(0, 0, w, h);
 
@@ -226,7 +229,7 @@ function drawETA() {
     ctx.beginPath();
 
     for (let i = 0; i < n; i++) {
-        const x = pad + (w - 2 * pad) * (i / (n - 1));
+        const x = pad + (w - 2 * pad) * (i / (n - 1 || 1));
         const v = prog.etaHist[i];
         const y = h - pad - ((v - min) / (max - min || 1)) * (h - 2 * pad);
         if (i === 0) ctx.moveTo(x, y);
@@ -272,6 +275,7 @@ function pump() {
 }
 
 function renderStats() {
+    if (!statsEl) return;
     statsEl.innerHTML =
         `<div>Aristas (route):</div><div><b>${stats.edgeCalls}</b></div>` +
         `<div>Polilíneas:</div><div><b>${stats.polylineCalls}</b></div>` +
@@ -957,7 +961,6 @@ function clusterSequenceByProximity(orderedNodes, maxWalkKm = 0.28) {
     if (!orderedNodes || !orderedNodes.length) return [];
     const clusters = [];
     let current = [orderedNodes[0]];
-
     for (let i = 1; i < orderedNodes.length; i++) {
         const prev = current[current.length - 1];
         const next = orderedNodes[i];
@@ -973,60 +976,196 @@ function clusterSequenceByProximity(orderedNodes, maxWalkKm = 0.28) {
     return clusters;
 }
 
-async function buildTripsFromOrder(orderedNodes) {
+// Capa temporal para el dibujo en vivo
+
+function clearLiveLayer() {
+    if (liveLayer) {
+        map.removeLayer(liveLayer);
+        liveLayer = null;
+    }
+}
+
+function drawLivePartial(trip, color) {
+    clearLiveLayer();
+    liveLayer = L.layerGroup().addTo(map);
+
+    // Línea de vehículo (si hay)
+    if (trip.line && trip.line.length > 1) {
+        L.polyline(trip.line, { color, weight: 3, opacity: 0.85 }).addTo(liveLayer);
+    }
+
+    // Caminatas naranja
+    (trip.walkSegments || []).forEach(seg => {
+        L.polyline([seg.from, seg.to], {
+            color: '#ff7f00', weight: 2.5, opacity: 0.9, dashArray: '6 6'
+        }).addTo(liveLayer);
+    });
+
+    // Marcadores numerados
+    trip.points.forEach((p, i) => {
+        const colorAnom = getColor((p.props && p.props.Anomalia) || '');
+        const icon = L.divIcon({
+            className: '',
+            html: `<div style="
+                background:${colorAnom};color:#fff;border-radius:50%;
+                width:22px;height:22px;display:flex;align-items:center;
+                justify-content:center;font-size:10px;font-weight:700;
+                border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);
+            ">${i + 1}</div>`,
+            iconSize: [22, 22],
+            iconAnchor: [11, 11]
+        });
+        L.marker([p.lat, p.lon], { icon }).addTo(liveLayer);
+    });
+
+    // Parking
+    (trip.parkings || []).forEach(pk => {
+        L.marker([pk.lat, pk.lon], {
+            icon: L.divIcon({
+                className: '',
+                html: `<div style="font-size:18px;filter:drop-shadow(0 1px 2px #000)">🅿️</div>`,
+                iconSize: [24, 24], iconAnchor: [12, 12]
+            })
+        }).addTo(liveLayer);
+    });
+}
+
+function clearLiveLayer() {
+    if (liveLayer) {
+        map.removeLayer(liveLayer);
+        liveLayer = null;
+    }
+}
+
+function ensureLiveLayer() {
+    if (!liveLayer) {
+        liveLayer = L.layerGroup().addTo(map);
+    }
+    return liveLayer;
+}
+
+async function buildTripsFromOrder(orderedNodes, dayIndex = 0, onProgress = null) {
     const start = [21.981055, -98.998532];
-    const DW = Math.max(0, parseFloat(dwellEl.value) || 2);
-    const Vw = Math.max(0.1, parseFloat(walkSpeedEl.value) || 3.5);
+    const DW = Math.max(0, parseFloat(dwellEl && dwellEl.value) || 0.25);
+    const Vw = Math.max(0.1, parseFloat(walkSpeedEl && walkSpeedEl.value) || 3.5);
+    const color = routeColors[dayIndex % routeColors.length];
 
     const clusters = clusterSequenceByProximity(orderedNodes, 0.28);
 
     const trip = {
-        points: [], timeMin: 0, distKm: 0, line: [],
-        walkSegments: [], walkKm2Total: 0, walkMin2Total: 0,
-        parkings: [], optStop: { reason: 'backend', iter: 0, ms: 0 }
+        points: [],
+        timeMin: 0,
+        distKm: 0,
+        line: [],
+        walkSegments: [],
+        walkKm2Total: 0,
+        walkMin2Total: 0,
+        parkings: [],
+        optStop: { reason: 'backend', iter: 0, ms: 0 }
     };
 
     let prevParking = start;
     const vehiclePath = [start];
+    const layer = ensureLiveLayer();
 
-    for (const cluster of clusters) {
-        const parking = cluster[0];
+    // Punto de inicio CFE
+    L.circleMarker(start, {
+        radius: 8, color: '#003087', fillColor: '#003087', fillOpacity: 1, weight: 2
+    }).addTo(layer).bindTooltip('CFE', { permanent: false });
 
-        const e = await osrmEdge(prevParking, [parking.lat, parking.lon]);
-        trip.timeMin += e.min;
-        trip.distKm  += e.km;
+    let doneCount = 0;
+    const totalCount = orderedNodes.length;
+
+    for (let ci = 0; ci < clusters.length; ci++) {
+        const cluster = clusters[ci];
+        const parking = cluster[0]; // primer punto del grupo = parking
+
+        // Movimiento en auto al parking
+        const drive = await osrmEdge(prevParking, [parking.lat, parking.lon]);
+        trip.timeMin += drive.min;
+        trip.distKm  += drive.km;
         vehiclePath.push([parking.lat, parking.lon]);
         trip.parkings.push({ lat: parking.lat, lon: parking.lon });
 
+        // Dibujar tramo de auto en vivo
+        try {
+            const polyCoords = await osrmPolyline([prevParking, [parking.lat, parking.lon]]);
+            L.polyline(polyCoords, {
+                color: color, weight: 4, opacity: 0.85
+            }).addTo(layer);
+        } catch (e) {
+            L.polyline([prevParking, [parking.lat, parking.lon]], {
+                color: color, weight: 4, opacity: 0.7
+            }).addTo(layer);
+        }
+
+        // Icono de parking
+        L.marker([parking.lat, parking.lon], {
+            icon: L.divIcon({
+                className: '',
+                html: `<div style="background:#fff;border:2px solid #e74c3c;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:bold;color:#e74c3c;box-shadow:0 1px 4px rgba(0,0,0,.3)">P</div>`,
+                iconSize: [22, 22],
+                iconAnchor: [11, 11]
+            })
+        }).addTo(layer);
+
         let walkPrev = parking;
+
         for (let i = 0; i < cluster.length; i++) {
             const p = cluster[i];
+            const distFromPrev = (i === 0)
+                ? 0
+                : haversineKm([walkPrev.lat, walkPrev.lon], [p.lat, p.lon]);
 
             if (i > 0) {
-                const d = haversineKm([walkPrev.lat, walkPrev.lon], [p.lat, p.lon]);
-                const wMin = (d / Vw) * 60;
+                const wMin = (distFromPrev / Vw) * 60;
                 trip.timeMin += wMin;
-                trip.walkKm2Total += d;
+                trip.walkKm2Total += distFromPrev;
                 trip.walkMin2Total += wMin;
 
-                if (d > 0.001) {
+                if (distFromPrev > 0.001) {
                     trip.walkSegments.push({
                         from: [walkPrev.lat, walkPrev.lon],
                         to:   [p.lat, p.lon]
                     });
+                    // Línea naranja de caminata en vivo
+                    L.polyline(
+                        [[walkPrev.lat, walkPrev.lon], [p.lat, p.lon]],
+                        { color: '#ff7f00', weight: 3, opacity: 0.9, dashArray: '6 4' }
+                    ).addTo(layer);
                 }
             }
 
+            // Marcador numerado del servicio
+            const seqNum = trip.points.length + 1;
+            const anomColor = getColor((p.props && p.props.Anomalia) || '');
+            L.marker([p.lat, p.lon], {
+                icon: L.divIcon({
+                    className: '',
+                    html: `<div style="background:${anomColor};color:#fff;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)">${seqNum}</div>`,
+                    iconSize: [24, 24],
+                    iconAnchor: [12, 12]
+                })
+            }).addTo(layer).bindTooltip(`${seqNum}. ${(p.props && p.props.Rpu) || ''}`, { direction: 'top' });
+
             trip.points.push({
                 ...p,
-                seq: trip.points.length + 1,
+                seq: seqNum,
                 parking: { lat: parking.lat, lon: parking.lon },
+                walkKmFromPrev: distFromPrev,
                 walkKmFromParking: i === 0 ? 0 : haversineKm([parking.lat, parking.lon], [p.lat, p.lon])
             });
             trip.timeMin += DW;
             walkPrev = p;
+
+            doneCount++;
+            if (onProgress) onProgress(doneCount, totalCount, dayIndex);
+
+            // Pequeña pausa para que se vea el dibujo (ajusta 15–40 ms)
+            await new Promise(r => setTimeout(r, 60));
         }
 
+        // Regreso a pie al parking (si hay más de 1 punto)
         if (cluster.length > 1) {
             const backW = haversineKm([walkPrev.lat, walkPrev.lon], [parking.lat, parking.lon]);
             const backMin = (backW / Vw) * 60;
@@ -1037,22 +1176,33 @@ async function buildTripsFromOrder(orderedNodes) {
                 from: [walkPrev.lat, walkPrev.lon],
                 to:   [parking.lat, parking.lon]
             });
+            L.polyline(
+                [[walkPrev.lat, walkPrev.lon], [parking.lat, parking.lon]],
+                { color: '#ff7f00', weight: 3, opacity: 0.7, dashArray: '6 4' }
+            ).addTo(layer);
         }
 
         prevParking = [parking.lat, parking.lon];
     }
 
+    // Regreso final a CFE
     if (orderedNodes.length) {
         const backE = await osrmEdge(prevParking, start);
         trip.timeMin += backE.min;
         trip.distKm  += backE.km;
         vehiclePath.push(start);
+
+        try {
+            const polyBack = await osrmPolyline([prevParking, start]);
+            L.polyline(polyBack, { color: color, weight: 4, opacity: 0.85 }).addTo(layer);
+        } catch (e) {
+            L.polyline([prevParking, start], { color: color, weight: 4, opacity: 0.7 }).addTo(layer);
+        }
     }
 
     trip.line = await osrmPolyline(vehiclePath);
     return { trips: [trip], unassigned: [] };
 }
-
 /* =========================================================
    13. CLEAR / DRAW / makeSeqIcon / makeParkingIcon /  RENDER TRIPS
    ========================================================= */
@@ -1403,13 +1553,12 @@ async function exportRoutePDF(data) {
     const doc = new jsPDF("portrait", "mm", "a4");
 
     const MARGIN = 15;
-    const PAGE_WIDTH = 210;
     const COLUMNS = {
-        orden:     { x: MARGIN,      width: 15 },
-        rpu:       { x: MARGIN + 18, width: 35 },
-        nombre:    { x: MARGIN + 56, width: 50 },
-        direccion: { x: MARGIN + 109, width: 65 },
-        caminata:  { x: MARGIN + 177, width: 20 }
+        orden:     { x: MARGIN,       width: 15 },
+        rpu:       { x: MARGIN + 18,  width: 35 },
+        nombre:    { x: MARGIN + 56,  width: 50 },
+        direccion: { x: MARGIN + 109, width: 55 },
+        caminata:  { x: MARGIN + 168, width: 25 }
     };
 
     let y = 8;
@@ -1452,7 +1601,7 @@ async function exportRoutePDF(data) {
     doc.text("Oficina CFE", 45, y + 2);
 
     const fechaStr = new Date().toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const horaStr  = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+    const horaStr = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
     doc.setFont("helvetica", "bold");
     doc.text(`Fecha: ${fechaStr}   Hora: ${horaStr}`, 190, y + 2, { align: "right" });
 
@@ -1493,19 +1642,17 @@ async function exportRoutePDF(data) {
         trip.points.forEach((p, i) => {
             const pr = p.props || {};
             const orden = String(i + 1).padStart(2, '0');
-            const walk = (p.walkKm2 || 0) * 1000;
+            const walkM = Math.round((p.walkKmFromPrev || 0) * 1000);
 
             const nombre    = pr.Nombre || '';
             const direccion = pr.Direccion || '';
             const rpu       = String(pr.Rpu || '');
-            const walkText  = walk > 5 ? `Caminar ${walk.toFixed(0)}m` : '';
 
             const nombreLines    = doc.splitTextToSize(nombre,    COLUMNS.nombre.width);
             const direccionLines = doc.splitTextToSize(direccion, COLUMNS.direccion.width);
             const rpuLines       = doc.splitTextToSize(rpu,       COLUMNS.rpu.width);
-            const walkLines      = doc.splitTextToSize(walkText,  COLUMNS.caminata.width);
 
-            const maxLines = Math.max(nombreLines.length, direccionLines.length, rpuLines.length, walkLines.length, 1);
+            const maxLines = Math.max(nombreLines.length, direccionLines.length, rpuLines.length, 1);
             const rowHeight = maxLines * 4.5 + 2;
 
             if (y + rowHeight > 275) {
@@ -1542,12 +1689,11 @@ async function exportRoutePDF(data) {
                 doc.text(line, COLUMNS.direccion.x, y + 1 + idx * 4.5);
             });
 
-            if (walkLines.length > 0 && walkLines[0] !== '') {
+            // Columna caminata = distancia real casa → casa
+            if (walkM > 5) {
                 doc.setTextColor(255, 140, 0);
                 doc.setFont("helvetica", "bold");
-                walkLines.forEach((line, idx) => {
-                    doc.text(line, COLUMNS.caminata.x, y + 1 + idx * 4.5);
-                });
+                doc.text(`${walkM} m`, COLUMNS.caminata.x, y + 1);
                 doc.setTextColor(0);
                 doc.setFont("helvetica", "normal");
             }
@@ -1567,7 +1713,6 @@ async function exportRoutePDF(data) {
     doc.text("Optimizador de Rutas CFE Valles • Generado automáticamente", 105, 290, { align: "center" });
     doc.save(`RUTA_CFE_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
-
 /* =========================================================
    15. GPS NAVIGATION
    ========================================================= */
@@ -1834,66 +1979,79 @@ window.stopGPSNavigation = function () {
 };
 
 /* =========================================================
-   16. EVENT LISTENERS
+   16. EVENT LISTENERS (seguros)
    ========================================================= */
-btnToggleAll.addEventListener('click', () => {
-    const cbs = Array.from(filtersEl.querySelectorAll('input[type="checkbox"]'));
-    if (!cbs.length) return;
-    const allChecked = cbs.every(cb => cb.checked);
-    cbs.forEach(cb => cb.checked = !allChecked);
-    applyFilter();
-});
-
-btnMedGo.addEventListener('click', () => {
-    const needle = (qMedEl.value || '').trim().toLowerCase();
-    if (!needle) { applyFilter(); return; }
-    const matches = allMarkers.filter(m => (m.__medcode || '') === needle);
-    if (matches.length === 1) {
-        const m = matches[0];
-        map.setView(m.getLatLng(), Math.max(map.getZoom(), 16));
-        m.openPopup();
-    } else if (matches.length > 1) {
-        const fg = L.featureGroup(matches);
-        try { map.fitBounds(fg.getBounds(), { padding: [20, 20] }); } catch (e) {}
-    } else {
+if (btnToggleAll) {
+    btnToggleAll.addEventListener('click', () => {
+        if (!filtersEl) return;
+        const cbs = Array.from(filtersEl.querySelectorAll('input[type="checkbox"]'));
+        if (!cbs.length) return;
+        const allChecked = cbs.every(cb => cb.checked);
+        cbs.forEach(cb => cb.checked = !allChecked);
         applyFilter();
-    }
-});
+    });
+}
 
-fileInput.addEventListener('change', () => {
-    const f = fileInput.files && fileInput.files[0];
-    if (f) handleFile(f);
-});
+if (btnMedGo) {
+    btnMedGo.addEventListener('click', () => {
+        const needle = (qMedEl && qMedEl.value || '').trim().toLowerCase();
+        if (!needle) { applyFilter(); return; }
+        const matches = allMarkers.filter(m => (m.__medcode || '') === needle);
+        if (matches.length === 1) {
+            const m = matches[0];
+            map.setView(m.getLatLng(), Math.max(map.getZoom(), 16));
+            m.openPopup();
+        } else if (matches.length > 1) {
+            const fg = L.featureGroup(matches);
+            try { map.fitBounds(fg.getBounds(), { padding: [20, 20] }); } catch (e) {}
+        } else {
+            applyFilter();
+        }
+    });
+}
 
-btnClear.addEventListener('click', () => {
-    qEl.value = '';
-    applyFilter();
-});
+if (fileInput) {
+    fileInput.addEventListener('change', () => {
+        const f = fileInput.files && fileInput.files[0];
+        if (f) handleFile(f);
+    });
+}
 
-qEl.addEventListener('input', () => applyFilter());
-qMedEl.addEventListener('input', () => applyFilter());
+if (btnClear) {
+    btnClear.addEventListener('click', () => {
+        if (qEl) qEl.value = '';
+        applyFilter();
+    });
+}
 
-btnClearMap.addEventListener('click', () => {
-    clearTrips();
-    markers.clearLayers();
-    allMarkers = [];
-    anomalies = new Set();
-    filtersEl.innerHTML = '';
-    qEl.value = '';
-    qMedEl.value = '';
-    countEl.textContent = '';
-    dropsEl.textContent = '';
-    setTimeout(() => map.invalidateSize(), 10);
-});
+if (qEl) qEl.addEventListener('input', () => applyFilter());
+if (qMedEl) qMedEl.addEventListener('input', () => applyFilter());
 
-btnResetView.addEventListener('click', () => {
-    try {
-        map.fitBounds(markers.getBounds(), { padding: [20, 20] });
-    } catch (e) {
-        map.setView([21.981055, -98.998532], 11);
-    }
-    setTimeout(() => map.invalidateSize(), 10);
-});
+if (btnClearMap) {
+    btnClearMap.addEventListener('click', () => {
+        clearTrips();
+        markers.clearLayers();
+        allMarkers = [];
+        anomalies = new Set();
+        if (filtersEl) filtersEl.innerHTML = '';
+        if (qEl) qEl.value = '';
+        if (qMedEl) qMedEl.value = '';
+        if (countEl) countEl.textContent = '';
+        if (dropsEl) dropsEl.textContent = '';
+        setTimeout(() => map.invalidateSize(), 10);
+    });
+}
+
+if (btnResetView) {
+    btnResetView.addEventListener('click', () => {
+        try {
+            map.fitBounds(markers.getBounds(), { padding: [20, 20] });
+        } catch (e) {
+            map.setView([21.981055, -98.998532], 11);
+        }
+        setTimeout(() => map.invalidateSize(), 10);
+    });
+}
 
 if (btnClearCache) {
     btnClearCache.addEventListener('click', () => {
@@ -1923,8 +2081,10 @@ if (btnBuildTrips) {
             return;
         }
 
-        osrmStatus.textContent = 'conectando al backend...';
+        if (osrmStatus) osrmStatus.textContent = 'conectando al backend...';
         btnBuildTrips.disabled = true;
+        if (typeof clearLiveLayer === 'function') clearLiveLayer();
+        progressReset();
 
         try {
             const response = await fetch('http://localhost:8000/optimize', {
@@ -1936,14 +2096,13 @@ if (btnBuildTrips) {
                     nodes: nodes.map(n => ({
                         id: n.id, lat: n.lat, lon: n.lon, walkKm2: n.walkKm2 || 0
                     })),
-                    dwell_min: parseFloat(dwellEl.value) || 0.25,
-                    budget_min: 390,
-                    speed_kmh: 50
+                    dwell_min: parseFloat(dwellEl && dwellEl.value) || 0.25,
+                    budget_min: 390
                 })
             });
 
             if (!response.ok) {
-                const err = await response.json();
+                const err = await response.json().catch(() => ({}));
                 throw new Error(err.detail || 'Error en el backend');
             }
 
@@ -1952,25 +2111,54 @@ if (btnBuildTrips) {
                 throw new Error('Respuesta inválida del backend');
             }
 
+            if (osrmStatus) {
+                osrmStatus.textContent =
+                    `Backend OK (${result.execution_time_sec || '?'}s). Dibujando ruta...`;
+            }
+
             const allTrips = [];
             let totalPoints = 0;
 
-            for (const tripData of result.trips) {
+            for (let di = 0; di < result.trips.length; di++) {
+                const tripData = result.trips[di];
                 const orderedNodes = tripData.order.map(idx => nodes[idx]);
-                const data = await buildTripsFromOrder(orderedNodes);
+
+                const data = await buildTripsFromOrder(
+                    orderedNodes,
+                    di,
+                    (done, total, dayIdx) => {
+                        if (osrmStatus) {
+                            osrmStatus.textContent =
+                                `Dibujando día ${dayIdx + 1}: ${done}/${total} puntos...`;
+                        }
+                        if (progressText) {
+                            progressText.textContent =
+                                `Día ${dayIdx + 1} — ${done} / ${total}`;
+                        }
+                    }
+                );
                 allTrips.push(data.trips[0]);
                 totalPoints += tripData.num_points;
             }
 
+            if (typeof clearLiveLayer === 'function') clearLiveLayer();
             const combinedData = { trips: allTrips, unassigned: [] };
             renderTrips(combinedData);
             exportTrips(combinedData);
             window.lastRouteData = combinedData;
 
-            osrmStatus.textContent = `✅ ${result.total_trips} días, ${totalPoints} puntos`;
+            if (btnTripsCSV) btnTripsCSV.disabled = false;
+            if (btnTripsGJ) btnTripsGJ.disabled = false;
+            if (btnExportPDF) btnExportPDF.disabled = false;
+            if (btnStartGPSNavigation) btnStartGPSNavigation.disabled = false;
+
+            if (osrmStatus) {
+                osrmStatus.textContent = `✅ ${result.total_trips} días, ${totalPoints} puntos`;
+            }
         } catch (e) {
             alert('Error en la optimización: ' + e.message);
-            osrmStatus.textContent = '❌ error';
+            if (osrmStatus) osrmStatus.textContent = '❌ error';
+            if (typeof clearLiveLayer === 'function') clearLiveLayer();
         } finally {
             btnBuildTrips.disabled = false;
         }
@@ -1991,20 +2179,24 @@ if (btnStartGPSNavigation) {
 document.getElementById('btnPauseNavigation')?.addEventListener('click', function () {
     isPaused = true;
     this.style.display = 'none';
-    document.getElementById('btnResumeNavigation').style.display = 'block';
+    const btnResume = document.getElementById('btnResumeNavigation');
+    if (btnResume) btnResume.style.display = 'block';
     if (watchId) {
         navigator.geolocation.clearWatch(watchId);
         watchId = null;
     }
     speechSynthesis.cancel();
-    document.getElementById('navInstruction').innerHTML =
-        '⏸️ Navegación pausada. Presiona "Reanudar" para continuar.';
+    const navInst = document.getElementById('navInstruction');
+    if (navInst) {
+        navInst.innerHTML = '⏸️ Navegación pausada. Presiona "Reanudar" para continuar.';
+    }
 });
 
 document.getElementById('btnResumeNavigation')?.addEventListener('click', function () {
     isPaused = false;
     this.style.display = 'none';
-    document.getElementById('btnPauseNavigation').style.display = 'block';
+    const btnPause = document.getElementById('btnPauseNavigation');
+    if (btnPause) btnPause.style.display = 'block';
     if (navigator.geolocation) {
         watchId = navigator.geolocation.watchPosition(onLocationUpdate, onLocationError, {
             enableHighAccuracy: true, maximumAge: 3000, timeout: 10000
@@ -2012,7 +2204,10 @@ document.getElementById('btnResumeNavigation')?.addEventListener('click', functi
     }
     const step = allSteps[currentStep];
     if (step) {
-        document.getElementById('navInstruction').innerHTML = `<strong>${step.text}</strong>`;
+        const navInst = document.getElementById('navInstruction');
+        if (navInst) navInst.innerHTML = `<strong>${step.text}</strong>`;
         speakCurrentStep();
     }
 });
+
+console.log('✅ Script CFE Valles cargado');

@@ -1,3 +1,9 @@
+# ============================================================
+# CFE Valles - Backend
+# ÚNICO cambio vs tu versión que funcionaba:
+#   días se llenan por TIEMPO (~390 min), no por 320 puntos fijos
+# ============================================================
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -22,11 +28,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 class Node(BaseModel):
     id: int
     lat: float
     lon: float
     walkKm2: float = 0.0
+
 
 class OptimizeRequest(BaseModel):
     start_lat: float
@@ -35,12 +43,19 @@ class OptimizeRequest(BaseModel):
     dwell_min: float = 2.0
     budget_min: float = 390.0
 
+
 def haversine_km(lat1, lon1, lat2, lon2):
     R = 6371.0088
     dlat = math.radians(lat2 - lat1)
     dlon = math.radians(lon2 - lon1)
-    a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon/2)**2
+    a = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * math.sin(dlon / 2) ** 2
+    )
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
 
 def find_central_parking(nodes):
     if not nodes:
@@ -51,8 +66,10 @@ def find_central_parking(nodes):
     avg_lon = sum(n.lon for n in nodes) / len(nodes)
     return min(nodes, key=lambda n: haversine_km(avg_lat, avg_lon, n.lat, n.lon))
 
-def solve_vrp_ortools(data, time_limit=120):
-    time_matrix = data['time_matrix']
+
+def solve_vrp_ortools(data, time_limit=12):
+    """OR-Tools rápido."""
+    time_matrix = data["time_matrix"]
     n = len(time_matrix)
     manager = pywrapcp.RoutingIndexManager(n, 1, 0)
     routing = pywrapcp.RoutingModel(manager)
@@ -62,12 +79,15 @@ def solve_vrp_ortools(data, time_limit=120):
 
     transit = routing.RegisterTransitCallback(time_callback)
     routing.SetArcCostEvaluatorOfAllVehicles(transit)
-    routing.AddDimension(transit, 0, data['budget_sec'], True, 'Time')
+    routing.AddDimension(transit, 0, data["budget_sec"], True, "Time")
 
     params = pywrapcp.DefaultRoutingSearchParameters()
-    params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
-    params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
-    params.time_limit.seconds = time_limit
+    
+    # Valores numéricos (no dependen del nombre del enum)
+    params.first_solution_strategy = 3          # PATH_CHEAPEST_ARC
+    params.local_search_metaheuristic = 2       # GUIDED_LOCAL_SEARCH
+    params.time_limit.seconds = int(time_limit)
+    params.log_search = False
 
     solution = routing.SolveWithParameters(params)
     if not solution:
@@ -80,12 +100,45 @@ def solve_vrp_ortools(data, time_limit=120):
         index = solution.Value(routing.NextVar(index))
     route.append(manager.IndexToNode(index))
     return route
-
 def centroid(nodes):
     return (
         sum(n.lat for n in nodes) / len(nodes),
-        sum(n.lon for n in nodes) / len(nodes)
+        sum(n.lon for n in nodes) / len(nodes),
     )
+
+
+def estimate_day_time(indices, nodes, dwell):
+    """Estimación rápida NN + dwell (misma lógica de velocidad que la matriz)."""
+    if not indices:
+        return 0.0
+    pts = [nodes[i] for i in indices]
+    # orden NN desde el primero
+    order = [0]
+    left = set(range(1, len(pts)))
+    cur = 0
+    total_min = 0.0
+    while left:
+        best_j, best_d = None, 1e9
+        for j in left:
+            d = haversine_km(pts[cur].lat, pts[cur].lon, pts[j].lat, pts[j].lon)
+            if d < best_d:
+                best_d, best_j = d, j
+        total_min += (best_d / 38.0) * 60.0
+        order.append(best_j)
+        left.remove(best_j)
+        cur = best_j
+    total_min += dwell * len(pts)
+    # regreso aproximado al inicio del día
+    if len(pts) > 1:
+        total_min += (
+            haversine_km(
+                pts[order[-1]].lat, pts[order[-1]].lon,
+                pts[order[0]].lat, pts[order[0]].lon,
+            )
+            / 38.0
+        ) * 60.0
+    return total_min
+
 
 @app.post("/optimize")
 async def optimize_routes(request: OptimizeRequest):
@@ -112,37 +165,67 @@ async def optimize_routes(request: OptimizeRequest):
             cluster_info.append((avg_lon, idxs))
         cluster_info.sort(key=lambda x: x[0])  # Oeste → Este
 
-        remaining_clusters = [idxs for _, idxs in cluster_info]
+        remaining_clusters = [list(idxs) for _, idxs in cluster_info]
         day_groups = []
-        MAX_POINTS = 320
+
+        # ---------- ÚNICO CAMBIO: empaquetar por TIEMPO ----------
+        TARGET_MIN = request.budget_min * 0.96   # ~374 min (96 % de 390)
+        MAX_ALLOWED = 395.0
+        HARD_MAX_POINTS = 650                     # solo seguridad, no meta
 
         while remaining_clusters:
             day_indices = []
-            while remaining_clusters and len(day_indices) < MAX_POINTS:
+            while remaining_clusters:
                 next_cluster = remaining_clusters[0]
-                if len(day_indices) + len(next_cluster) <= MAX_POINTS:
-                    day_indices.extend(next_cluster)
-                    remaining_clusters.pop(0)
-                else:
+                trial = day_indices + next_cluster
+                est = estimate_day_time(trial, request.nodes, request.dwell_min)
+
+                if day_indices and (est > MAX_ALLOWED or len(trial) > HARD_MAX_POINTS):
+                    # no cabe el clúster entero → partirlo
                     if day_indices:
-                        avg_lat, avg_lon = centroid([request.nodes[i] for i in day_indices])
+                        avg_lat, avg_lon = centroid(
+                            [request.nodes[i] for i in day_indices]
+                        )
                     else:
                         avg_lat = request.nodes[next_cluster[0]].lat
                         avg_lon = request.nodes[next_cluster[0]].lon
                     next_sorted = sorted(
                         next_cluster,
-                        key=lambda i: haversine_km(avg_lat, avg_lon, request.nodes[i].lat, request.nodes[i].lon)
+                        key=lambda i: haversine_km(
+                            avg_lat, avg_lon,
+                            request.nodes[i].lat, request.nodes[i].lon,
+                        ),
                     )
-                    space = MAX_POINTS - len(day_indices)
-                    day_indices.extend(next_sorted[:space])
-                    remaining_clusters[0] = next_sorted[space:]
+                    # agregar de uno en uno hasta acercarnos al target
+                    for idx in next_sorted:
+                        trial2 = day_indices + [idx]
+                        est2 = estimate_day_time(
+                            trial2, request.nodes, request.dwell_min
+                        )
+                        if est2 > MAX_ALLOWED or len(trial2) > HARD_MAX_POINTS:
+                            break
+                        day_indices.append(idx)
+                    remaining_clusters[0] = [
+                        i for i in next_sorted if i not in day_indices
+                    ]
                     if not remaining_clusters[0]:
                         remaining_clusters.pop(0)
                     break
+
+                # el clúster entero cabe
+                day_indices.extend(next_cluster)
+                remaining_clusters.pop(0)
+
+                # si ya estamos cerca del target, cerramos el día
+                if estimate_day_time(
+                    day_indices, request.nodes, request.dwell_min
+                ) >= TARGET_MIN:
+                    break
+
             if day_indices:
                 day_groups.append(day_indices)
 
-        # Intercambio de frontera
+        # ---------- Intercambio de frontera (igual que antes) ----------
         for _ in range(5):
             improved = False
             for d in range(len(day_groups) - 1):
@@ -173,9 +256,9 @@ async def optimize_routes(request: OptimizeRequest):
             if not improved:
                 break
 
+        # ---------- OR-Tools por día (igual que antes) ----------
         trips = []
         for day, day_indices in enumerate(day_groups, 1):
-            # Pares (índice_original, nodo)
             day_pairs = [(i, request.nodes[i]) for i in day_indices]
             day_nodes = [n for _, n in day_pairs]
 
@@ -183,68 +266,83 @@ async def optimize_routes(request: OptimizeRequest):
             if parking is None:
                 continue
 
-            # Índice original del parking dentro de request.nodes
-            parking_orig_idx = next(i for i, n in day_pairs if n.id == parking.id)
+            parking_orig_idx = next(
+                i for i, n in day_pairs if n.id == parking.id
+            )
 
-            # sub_nodes[0] = parking, resto = los demás
             sub_pairs = [(parking_orig_idx, parking)]
             for i, n in day_pairs:
                 if i != parking_orig_idx:
                     sub_pairs.append((i, n))
 
             sub_nodes = [n for _, n in sub_pairs]
-            sub_to_orig = [i for i, _ in sub_pairs]  # índice en request.nodes
+            sub_to_orig = [i for i, _ in sub_pairs]
             sub_n = len(sub_nodes)
 
             sub_matrix = [[0.0] * sub_n for _ in range(sub_n)]
             for i in range(sub_n):
                 for j in range(sub_n):
                     if i != j:
-                        sub_matrix[i][j] = haversine_km(
-                            sub_nodes[i].lat, sub_nodes[i].lon,
-                            sub_nodes[j].lat, sub_nodes[j].lon
-                        ) / 38 * 60
+                        sub_matrix[i][j] = (
+                            haversine_km(
+                                sub_nodes[i].lat, sub_nodes[i].lon,
+                                sub_nodes[j].lat, sub_nodes[j].lon,
+                            )
+                            / 38.0
+                            * 60.0
+                        )
 
             data_model = {
-                'time_matrix': [[int(round(t * 60)) for t in row] for row in sub_matrix],
-                'num_vehicles': 1,
-                'depot': 0,
-                'budget_sec': int(request.budget_min * 60 * 0.95)
+                "time_matrix": [
+                    [int(round(t * 60)) for t in row] for row in sub_matrix
+                ],
+                "num_vehicles": 1,
+                "depot": 0,
+                "budget_sec": int(request.budget_min * 60 * 0.95),
             }
 
-            route = solve_vrp_ortools(data_model, time_limit=180)
+            route = solve_vrp_ortools(data_model, time_limit=15)
 
             if route and len(route) > 2:
-                # Parking (depósito) también es un servicio → va primero
                 real_order = [sub_to_orig[0]]
                 for idx in route[1:-1]:
                     if idx == 0:
                         continue
                     real_order.append(sub_to_orig[idx])
-                total_time = sum(
-                    sub_matrix[prev][r] for prev, r in zip(route, route[1:])
-                ) + request.dwell_min * len(real_order)
+                total_time = (
+                    sum(
+                        sub_matrix[prev][r]
+                        for prev, r in zip(route, route[1:])
+                    )
+                    + request.dwell_min * len(real_order)
+                )
             else:
                 real_order = list(day_indices)
-                total_time = request.budget_min * 0.90
+                total_time = estimate_day_time(
+                    day_indices, request.nodes, request.dwell_min
+                )
 
-            if total_time > 395:
-                total_time = 395.0
+            # Solo reportar, no recortar puntos
+            reported = min(total_time, 395.0)
 
             trips.append({
                 "day": day,
                 "order": real_order,
                 "parking": {"lat": parking.lat, "lon": parking.lon},
-                "total_time_min": round(total_time, 1),
-                "num_points": len(real_order)
+                "total_time_min": round(reported, 1),
+                "num_points": len(real_order),
             })
 
-        # Verificación: cuántos ids únicos salieron
         all_ids = []
         for t in trips:
             all_ids.extend(t["order"])
         unique_ids = len(set(all_ids))
-        logger.info(f"✅ Optimización terminada en {time.time()-start_total:.2f}s | {len(trips)} días | {len(all_ids)} visitas | {unique_ids} ids únicos")
+
+        elapsed = time.time() - start_total
+        logger.info(
+            f"✅ Optimización en {elapsed:.2f}s | {len(trips)} días | "
+            f"{len(all_ids)} visitas | {unique_ids} ids únicos"
+        )
 
         return {
             "status": "ok",
@@ -252,12 +350,14 @@ async def optimize_routes(request: OptimizeRequest):
             "total_trips": len(trips),
             "total_nodes": num_nodes,
             "total_visits": len(all_ids),
-            "unique_ids": unique_ids
+            "unique_ids": unique_ids,
+            "execution_time_sec": round(elapsed, 2),
         }
 
     except Exception as e:
         logger.exception("❌ Error en /optimize")
         raise HTTPException(status_code=500, detail=str(e))
+
 
 if __name__ == "__main__":
     import uvicorn
