@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
     <title>Optimizador de Rutas CFE Valles</title>
 
     <!-- Librerías externas -->
@@ -22,7 +22,7 @@
 <body>
     <div id="app">
         <aside class="panel" id="panel">
-
+            <button type="button" id="btnTogglePanel" class="panel-toggle" aria-label="Menú">☰ Panel</button>
             <!-- Header Elegante -->
             <div class="header">
                 <h1>Optimizador de Rutas CFE Valles</h1>
@@ -32,7 +32,9 @@
             <!-- Carga de Archivo -->
             <div class="group">
                 <div class="uploader">
-                    <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" />
+                    <input type="file" id="fileInput" style="display:none" accept=".csv,.xlsx">
+                    <button class="btn" onclick="document.getElementById('fileInput').click()">📂 Seleccionar
+                        Archivo</button>
                     <div class="hint">
                         Columnas esperadas (sin importar mayúsculas/acentos/espacios):<br>
                         <code>Rpu, Cuenta, Nombre, Direccion, Medidor, CodigoMedidor, LoteMedidor, Anomalia, Observacion, LATITUD, LONGITUD</code><br>
@@ -159,68 +161,53 @@
         </aside>
 
         <main id="map"></main>
-
-        <!-- ==================== PANTALLA DE NAVEGACIÓN GPS ==================== -->
-<div id="navigationScreen" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #0a0a0a; color: white; z-index: 10000; flex-direction: column; font-family: system-ui, -apple-system, sans-serif;">
-
-    <!-- HEADER -->
-    <div style="background: #00A651; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 12px rgba(0,0,0,0.3); flex-shrink: 0;">
-        <div>
-            <h2 style="margin: 0; font-size: 1.35rem; font-weight: 700;">Ruta en Progreso</h2>
-            <p id="navCurrent" style="margin: 4px 0 0 0; opacity: 0.9; font-size: 0.95rem;"></p>
-        </div>
-        <button onclick="window.stopGPSNavigation()" style="background: #ff3b30; color: white; border: none; padding: 10px 20px; border-radius: 9999px; font-weight: 600; cursor: pointer; font-size: 0.9rem; transition: 0.2s;">
-            ✕ Finalizar Ruta
-        </button>
     </div>
 
-    <!-- SELECTOR DE DÍAS -->
-    <div style="background: #1a1a1a; padding: 10px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #333; flex-shrink: 0;">
-        <label style="font-size: 0.85rem; opacity: 0.7; font-weight: 500;">📅 Día:</label>
-        <select id="navDaySelect" style="background: #2a2a2a; color: white; border: 1px solid #444; padding: 6px 14px; border-radius: 8px; font-size: 0.9rem; cursor: pointer; outline: none; min-width: 140px;">
-            <!-- Se llenará dinámicamente desde JavaScript -->
-        </select>
-        <div style="flex: 1;"></div>
-        <div id="navETA" style="font-size: 0.9rem; font-weight: 600; color: #60a5fa; background: #1a2a3a; padding: 4px 12px; border-radius: 999px;">
-            ⏱️ ETA: --
-        </div>
-    </div>
-
-    <!-- MAPA -->
-    <div id="mapNav" style="flex: 1; position: relative; background: #111; min-height: 200px;"></div>
-
-    <!-- INSTRUCCIONES Y CONTROLES -->
-    <div style="padding: 16px 20px 20px 20px; background: #111; border-top: 1px solid #333; flex-shrink: 0;">
-
-        <!-- Instrucción principal -->
-        <div id="navInstruction" style="font-size: 1.3rem; line-height: 1.4; font-weight: 500; min-height: 80px; background: rgba(255,255,255,0.06); padding: 16px 18px; border-radius: 14px; box-shadow: inset 0 2px 8px rgba(0,0,0,0.4); border-left: 4px solid #00A651; display: flex; align-items: center;">
-            <span style="opacity: 0.5;">🔄 Cargando instrucciones...</span>
-        </div>
-
-        <!-- Barra inferior: Distancia + Contador -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px;">
-            <div id="navDistance" style="font-size: 1.2rem; font-weight: 700; color: #34d399; background: rgba(52, 211, 153, 0.1); padding: 4px 16px; border-radius: 999px;">
-                📏 0 m
+    <!-- ==================== NAVEGACIÓN GPS (estilo Maps/Uber) ==================== -->
+    <div id="navigationScreen">
+        <header class="gmaps-top">
+            <button type="button" class="gmaps-close" onclick="stopGPSNavigation()" title="Cerrar">✕</button>
+            <div class="gmaps-top-info">
+                <span id="navETA">—</span>
+                <span class="gmaps-dot">·</span>
+                <span id="navDistanceTop">—</span>
+                <span class="gmaps-dot">·</span>
+                <span id="navCurrent">Día 1</span>
             </div>
-            <div style="text-align: right; font-size: 0.9rem; opacity: 0.7; background: rgba(255,255,255,0.05); padding: 4px 14px; border-radius: 999px;">
-                Paso <strong id="stepCounter">1</strong> de <strong id="totalSteps">13</strong>
+            <select id="navDaySelect" class="gmaps-day" title="Día"></select>
+        </header>
+
+        <!-- IMPORTANTE: id=mapNav Y class=gmaps-map -->
+        <div id="mapNav" class="gmaps-map"></div>
+
+        <div class="gmaps-sheet">
+            <div class="gmaps-handle"></div>
+
+            <div class="gmaps-maneuver">
+                <div class="gmaps-icon" id="navModeIcon">⬆</div>
+                <div class="gmaps-maneuver-text">
+                    <div class="gmaps-dist" id="navDistance">—</div>
+                    <div class="gmaps-instr" id="navInstruction">Generando indicaciones…</div>
+                </div>
+            </div>
+
+            <div class="gmaps-dest">
+                <div class="gmaps-dest-label">Siguiente servicio</div>
+                <div class="gmaps-rpu" id="navRpu">—</div>
+                <div class="gmaps-addr" id="navAddress">—</div>
+            </div>
+
+            <div class="gmaps-progress">
+                Paso <strong id="stepCounter">1</strong> de <strong id="totalSteps">1</strong>
+            </div>
+
+            <div class="gmaps-actions">
+                <button type="button" id="btnPrevStep" class="gmaps-btn ghost">Anterior</button>
+                <button type="button" id="btnNextStep" class="gmaps-btn solid">Siguiente</button>
             </div>
         </div>
-
-        <!-- Botón de pausa/reanudar (opcional) -->
-        <div style="display: flex; gap: 10px; margin-top: 12px; justify-content: center;">
-            <button id="btnPauseNavigation" style="background: #333; color: #ccc; border: none; padding: 8px 24px; border-radius: 9999px; font-weight: 500; cursor: pointer; font-size: 0.85rem; transition: 0.2s; flex: 1;">
-                ⏸️ Pausar
-            </button>
-            <button id="btnResumeNavigation" style="background: #00A651; color: white; border: none; padding: 8px 24px; border-radius: 9999px; font-weight: 500; cursor: pointer; font-size: 0.85rem; transition: 0.2s; flex: 1; display: none;">
-                ▶️ Reanudar
-            </button>
-        </div>
     </div>
-
-</div>
-
-        <<script src="script.js?v=20260802c"></script>
+    <script src="script.js"></script>
 </body>
 
 </html>

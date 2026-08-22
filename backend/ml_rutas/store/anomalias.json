@@ -1,0 +1,605 @@
+{
+  "repetidas": [
+    {
+      "rpu": "940030410907",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940040704704",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940041201528",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940070404322",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940091103276",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940091203106",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940130405650",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940130603800",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940160100489",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940160603359",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940160900591",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940170301245",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940170601974",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940170702797",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940171000842",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940171200230",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940180403429",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940180806396",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940180904606",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940190303481",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940190703129",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940201000133",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940201002071",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940210504306",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940220204858",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940220205021",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940220305603",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940220705644",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940221201241",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940231002866",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940240100617",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940240100757",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940240301043",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940240703273",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940240801658",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940240803421",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250202841",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250300321",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250301785",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250302226",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250501482",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250501491",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250602386",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250701708",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250701988",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250702470",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940250902029",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940251000142",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940251100414",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940251102573",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940251200818",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940251201016",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940251201024",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940740100079",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940781000127",
+      "anomalia": "CASA CERRADA",
+      "count": 2,
+      "ciclos": [
+        "202604",
+        "202608"
+      ],
+      "alerta": "REINCIDENTE: CASA CERRADA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940810600210",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940930801243",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940930801278",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:CASA VACIA",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:CASA VACIA en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940971000611",
+      "anomalia": "SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO",
+      "count": 2,
+      "ciclos": [
+        "202601",
+        "202605"
+      ],
+      "alerta": "REINCIDENTE: SERVICIO SIN USO | CAUSA CC:SERVICIO SIN USO en 2 ciclos/archivos"
+    },
+    {
+      "rpu": "940980702327",
+      "anomalia": "NO HAY MEDIDOR",
+      "count": 2,
+      "ciclos": [
+        "202604",
+        "202608"
+      ],
+      "alerta": "REINCIDENTE: NO HAY MEDIDOR en 2 ciclos/archivos"
+    }
+  ],
+  "generated_at": "2026-08-20 16:29:18"
+}

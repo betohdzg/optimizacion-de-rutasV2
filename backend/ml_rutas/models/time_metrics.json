@@ -1,0 +1,32 @@
+{
+  "n_samples": 14860,
+  "mae_seg": 8.89,
+  "medae_seg": 4.52,
+  "r2": 0.652,
+  "cv_mae_seg": 9.13,
+  "y_median": 14.0,
+  "y_mean": 21.97,
+  "feature_importance": {
+    "log_dist_m": 0.3519,
+    "dist_m": 0.3126,
+    "density_100m": 0.0996,
+    "density_50m": 0.073,
+    "is_walk": 0.0724,
+    "hour": 0.0528,
+    "has_anomalia": 0.0191,
+    "is_manual": 0.0094,
+    "is_morning": 0.0093
+  },
+  "trained_at": "2026-08-17 13:37:08",
+  "features": [
+    "dist_m",
+    "log_dist_m",
+    "is_walk",
+    "hour",
+    "is_morning",
+    "has_anomalia",
+    "is_manual",
+    "density_50m",
+    "density_100m"
+  ]
+}

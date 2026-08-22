@@ -1,4 +1,10 @@
 /* =========================================================
+   CFE Valles - Frontend (ML backend + OSRM dibujo)
+   - Optimización: POST /optimize (multi-start + medoid parking)
+   - Front: dibuja orden, 1 parking, caminata de un sentido
+   ========================================================= */
+
+/* =========================================================
    1. MAP INITIALIZATION
    ========================================================= */
 const map = L.map('map', { preferCanvas: true });
@@ -20,50 +26,46 @@ const routeColors = [
 ];
 
 const OSRM_URL = 'https://router.project-osrm.org';
+const API_BASE = '';
+const CFE_START = [21.981055, -98.998532];
+const MAX_WALK_KM_DEFAULT = 0.12; // 120 m entre RPU = caminata
 
 /* =========================================================
    3. DOM ELEMENTS
    ========================================================= */
-const fileInput          = document.getElementById('fileInput');
-const legendEl           = document.getElementById('legend');
-const filtersEl          = document.getElementById('filters');
-const qEl                = document.getElementById('q');
-const qMedEl             = document.getElementById('qMedidor');
-const btnMedGo           = document.getElementById('btnMedidorGo');
-const btnClear           = document.getElementById('btnClear');
-const btnClearMap        = document.getElementById('btnClearMap');
-const btnResetView       = document.getElementById('btnResetView');
-const btnToggleAll       = document.getElementById('btnToggleAll');
-const countEl            = document.getElementById('count');
-const dropsEl            = document.getElementById('drops');
+const fileInput = document.getElementById('fileInput');
+const legendEl = document.getElementById('legend');
+const filtersEl = document.getElementById('filters');
+const qEl = document.getElementById('q');
+const qMedEl = document.getElementById('qMedidor');
+const btnMedGo = document.getElementById('btnMedidorGo');
+const btnClear = document.getElementById('btnClear');
+const btnClearMap = document.getElementById('btnClearMap');
+const btnResetView = document.getElementById('btnResetView');
+const btnToggleAll = document.getElementById('btnToggleAll');
+const countEl = document.getElementById('count');
+const dropsEl = document.getElementById('drops');
 
-const dwellEl            = document.getElementById('dwell');
-const walkDefaultEl      = document.getElementById('walkDefault');
-const walkSpeedEl        = document.getElementById('walkSpeed');
-const cb2opt             = document.getElementById('cb2opt');
-const btnBuildTrips      = document.getElementById('btnBuildTrips');
-const btnTripsCSV        = document.getElementById('btnExportTripsCSV');
-const btnTripsGJ         = document.getElementById('btnExportTripsGJ');
-const btnExportPDF       = document.getElementById('btnExportPDF');
+const dwellEl = document.getElementById('dwell');
+const walkDefaultEl = document.getElementById('walkDefault');
+const walkSpeedEl = document.getElementById('walkSpeed');
+const btnBuildTrips = document.getElementById('btnBuildTrips');
+const btnTripsCSV = document.getElementById('btnExportTripsCSV');
+const btnTripsGJ = document.getElementById('btnExportTripsGJ');
+const btnExportPDF = document.getElementById('btnExportPDF');
 const btnStartGPSNavigation = document.getElementById('btnStartGPSNavigation');
-const summaryTrips       = document.getElementById('summaryTrips');
-const daysPanel          = document.getElementById('daysPanel');
+const summaryTrips = document.getElementById('summaryTrips');
+const daysPanel = document.getElementById('daysPanel');
 
-const progressFill       = document.getElementById('progressFill');
-const progressText       = document.getElementById('progressText');
-const statsEl            = document.getElementById('stats');
-const etaCanvas          = document.getElementById('etaCanvas');
-const ctx                = etaCanvas ? etaCanvas.getContext('2d') : null;
+const progressFill = document.getElementById('progressFill');
+const progressText = document.getElementById('progressText');
+const statsEl = document.getElementById('stats');
+const etaCanvas = document.getElementById('etaCanvas');
+const ctx = etaCanvas ? etaCanvas.getContext('2d') : null;
 
-const concurrencyEl      = document.getElementById('concurrency');
-const usePhasesEl        = document.getElementById('usePhases');
-const useKEl             = document.getElementById('useK');
-const kValueEl           = document.getElementById('kValue');
-const useTableEl         = document.getElementById('useTable');
-const btnClearCache      = document.getElementById('btnClearCache');
-const optIterMaxEl       = document.getElementById('optIterMax');
-const optTimeMsEl        = document.getElementById('optTimeMs');
-const osrmStatus         = document.getElementById('osrmStatus');
+const concurrencyEl = document.getElementById('concurrency');
+const btnClearCache = document.getElementById('btnClearCache');
+const osrmStatus = document.getElementById('osrmStatus');
 
 /* =========================================================
    4. STATE
@@ -78,11 +80,10 @@ const markers = L.markerClusterGroup({
 map.addLayer(markers);
 
 let allMarkers = [];
-let anomalies  = new Set();
+let anomalies = new Set();
 
 const tripLayers = new Map();
-let liveLayer = null;   // capa temporal mientras se dibuja
-
+let liveLayer = null;
 const walkLayers = new Map();
 
 const osrmCacheMem = new Map();
@@ -96,6 +97,7 @@ const prog = { total: 0, done: 0, t0: 0, etaHist: [] };
 let MAX_CONCURRENCY = 8;
 let running = 0;
 const queue = [];
+let isPaused = false;
 
 /* =========================================================
    5. UTILITY FUNCTIONS
@@ -125,20 +127,6 @@ function haversineKm(a, b) {
     return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
 }
 
-function travelMinH(a, b, Vkmh) {
-    const d = haversineKm(a, b);
-    return { km: d, min: (d / Vkmh) * 60 };
-}
-
-function walkMin2(walkKm2) {
-    const Vw = Math.max(0.1, parseFloat(walkSpeedEl.value) || 3.5);
-    return (walkKm2 / Vw) * 60;
-}
-
-function nowMs() {
-    return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-}
-
 function fmt(ms) {
     if (!isFinite(ms) || ms <= 0) return '…';
     const s = Math.ceil(ms / 1000);
@@ -148,7 +136,7 @@ function fmt(ms) {
 
 function getColor(anomRaw) {
     const a = (anomRaw || '').toString().trim().toUpperCase();
-    if (!a) return '#1f78b4';
+    if (!a || a === '-' || a === '—') return '#1f78b4';
     if (a.includes('SERVICIO SIN USO')) return '#e41a1c';
     if (a.includes('NO HAY MEDIDOR')) return '#7f7f7f';
     if (a.includes('CASA CERRADA')) return '#ff7f00';
@@ -175,6 +163,17 @@ const normalize = s => (s || '').toString()
     .toUpperCase()
     .trim();
 
+function detectTareaFromFileName(name) {
+    if (!name) return null;
+    const s = String(name);
+    let m = s.match(/DU\d+[A-Z]?[-_](\d{3,5})[-_]/i);
+    if (m) return m[1];
+    m = s.match(/[-_](\d{4})[-_]/);
+    if (m) return m[1];
+    m = s.match(/\b(20\d{2}|11\d{2}|13\d{2}|34\d{2}|78\d{2})\b/);
+    return m ? m[1] : null;
+}
+
 /* =========================================================
    6. PROGRESS & CONCURRENCY
    ========================================================= */
@@ -185,10 +184,11 @@ function progressReset() {
     drawETA();
 }
 
-function progressAdd(n)  { prog.total += n; progressRender(); }
-function progressDone(n) { prog.done  += n; if (prog.done > prog.total) prog.total = prog.done; progressRender(); }
+function progressAdd(n) { prog.total += n; progressRender(); }
+function progressDone(n) { prog.done += n; if (prog.done > prog.total) prog.total = prog.done; progressRender(); }
 
 function progressRender() {
+    if (!progressFill || !progressText) return;
     const pct = prog.total ? (prog.done / prog.total) * 100 : 0;
     const now = Date.now();
     const elapsed = now - (prog.t0 || now);
@@ -208,26 +208,20 @@ function drawETA() {
     if (!ctx || !etaCanvas) return;
     const w = etaCanvas.width, h = etaCanvas.height;
     ctx.clearRect(0, 0, w, h);
-
     if (!prog.etaHist.length) {
         ctx.fillStyle = '#aaa';
         ctx.font = '12px system-ui';
         ctx.fillText('Sin datos', 12, 20);
         return;
     }
-
     const max = Math.max(...prog.etaHist) * 1.08;
     const min = Math.min(...prog.etaHist) * 0.92;
     const pad = 12;
     const n = prog.etaHist.length;
-
     ctx.strokeStyle = '#10b981';
     ctx.lineWidth = 3;
     ctx.lineJoin = 'round';
-    ctx.shadowColor = '#34d399';
-    ctx.shadowBlur = 8;
     ctx.beginPath();
-
     for (let i = 0; i < n; i++) {
         const x = pad + (w - 2 * pad) * (i / (n - 1 || 1));
         const v = prog.etaHist[i];
@@ -236,12 +230,9 @@ function drawETA() {
         else ctx.lineTo(x, y);
     }
     ctx.stroke();
-
-    ctx.shadowBlur = 0;
     ctx.fillStyle = '#166534';
     ctx.font = 'bold 12px system-ui';
-    const last = prog.etaHist[n - 1];
-    ctx.fillText('ETA ahora: ' + fmt(last), 12, h - 6);
+    ctx.fillText('ETA ahora: ' + fmt(prog.etaHist[n - 1]), 12, h - 6);
 }
 
 function setConcurrency(n) {
@@ -253,8 +244,7 @@ function schedule(task) {
         const job = async () => {
             try {
                 running++;
-                const r = await task();
-                resolve(r);
+                resolve(await task());
             } catch (e) {
                 reject(e);
             } finally {
@@ -269,8 +259,7 @@ function schedule(task) {
 
 function pump() {
     while (running < MAX_CONCURRENCY && queue.length) {
-        const j = queue.shift();
-        j();
+        queue.shift()();
     }
 }
 
@@ -279,7 +268,6 @@ function renderStats() {
     statsEl.innerHTML =
         `<div>Aristas (route):</div><div><b>${stats.edgeCalls}</b></div>` +
         `<div>Polilíneas:</div><div><b>${stats.polylineCalls}</b></div>` +
-        `<div>Matriz (table):</div><div><b>${stats.tableCalls}</b></div>` +
         `<div>Cache MEM:</div><div><b>${stats.memHits}</b></div>` +
         `<div>Cache LS:</div><div><b>${stats.lsHits}</b></div>` +
         `<div>Fallbacks:</div><div><b>${stats.fallbacks}</b></div>`;
@@ -323,7 +311,7 @@ async function osrmEdge(a, b) {
         return out;
     } catch (e) {
         const hv = haversineKm(a, b);
-        const obj = { km: hv, min: (hv / 90) * 60 };
+        const obj = { km: hv, min: (hv / 25) * 60 }; // ~25 km/h urbano
         stats.fallbacks++;
         osrmCacheMem.set(k, obj);
         lsSet(lsk, obj);
@@ -335,6 +323,7 @@ async function osrmEdge(a, b) {
 }
 
 async function osrmPolyline(coords) {
+    if (!coords || coords.length < 2) return coords || [];
     progressAdd(1);
     const q = coords.map(c => `${c[1]},${c[0]}`).join(';');
     const url = `${OSRM_URL}/route/v1/driving/${q}?overview=full&geometries=geojson`;
@@ -344,10 +333,9 @@ async function osrmPolyline(coords) {
             if (!res.ok) throw new Error('OSRM HTTP ' + res.status);
             const j = await res.json();
             if (j.code !== 'Ok' || !j.routes || !j.routes[0]) throw new Error('OSRM bad response');
-            const geom = j.routes[0].geometry;
             stats.polylineCalls++;
             renderStats();
-            return geom.coordinates.map(c => [c[1], c[0]]);
+            return j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
         });
         return out;
     } catch (e) {
@@ -359,47 +347,21 @@ async function osrmPolyline(coords) {
     }
 }
 
-async function osrmTable(coords) {
-    progressAdd(1);
-    const q = coords.map(c => `${c[1]},${c[0]}`).join(';');
-    const url = `${OSRM_URL}/table/v1/driving/${q}?annotations=distance,duration`;
-    try {
-        const out = await schedule(async () => {
-            const res = await fetch(url);
-            if (!res.ok) throw new Error('OSRM HTTP ' + res.status);
-            const j = await res.json();
-            if (j.code !== 'Ok' || !j.durations) throw new Error('OSRM table bad response');
-            stats.tableCalls++;
-            renderStats();
-            return { durations: j.durations, distances: j.distances || null };
-        });
-        return out;
-    } catch (e) {
-        stats.fallbacks++;
-        renderStats();
-        return null;
-    } finally {
-        progressDone(1);
-    }
-}
-
 /* =========================================================
    8. COLUMN MAPPING & FILE PARSING
    ========================================================= */
 const COLMAP = new Map([
-    ['RPU',          ['RPU', 'CUENTA_RPU', 'RPUCUENTA', 'NO_RPU', 'RPU_']],
-    ['CUENTA',       ['CUENTA', 'CODCUENTA', 'NUMEROCUENTA']],
-    ['NOMBRE',       ['NOMBRE', 'NOM', 'CLIENTE', 'RAZONSOCIAL']],
-    ['DIRECCION',    ['DIRECCION', 'DOMICILIO', 'DIRECCIONCOMPLETA', 'DOM']],
-    ['MEDIDOR',      ['MEDIDOR', 'NO_MEDIDOR', 'NOMEDIDOR', 'NUMEROMEDIDOR']],
-    ['CODIGOMEDIDOR',['CODIGOMEDIDOR', 'CODMED', 'COD_MEDIDOR', 'CODIGO_MEDIDOR']],
-    ['LOTEMEDIDOR',  ['LOTEMEDIDOR', 'LOTE_MEDIDOR', 'LOTE']],
-    ['ANOMALIA',     ['ANOMALIA', 'ANOMALIAS', 'ANOM']],
-    ['OBSERVACION',  ['OBSERVACION', 'OBSERVACIONES', 'OBS']],
-    ['LATITUD',      ['LATITUD', 'LAT', 'Y']],
-    ['LONGITUD',     ['LONGITUD', 'LON', 'LNG', 'X']],
-    ['WALK_M',       ['WALK_M', 'WALKM', 'DISTANCIA_PIE_M', 'CAMINATA_M', 'PIE_M']],
-    ['WALK_KM',      ['WALK_KM', 'WALKKM', 'DISTANCIA_PIE_KM', 'CAMINATA_KM', 'PIE_KM']]
+    ['RPU', ['RPU', 'CUENTA_RPU', 'RPUCUENTA', 'NO_RPU', 'RPU_']],
+    ['CUENTA', ['CUENTA', 'CODCUENTA', 'NUMEROCUENTA']],
+    ['NOMBRE', ['NOMBRE', 'NOM', 'CLIENTE', 'RAZONSOCIAL']],
+    ['DIRECCION', ['DIRECCION', 'DOMICILIO', 'DIRECCIONCOMPLETA', 'DOM']],
+    ['MEDIDOR', ['MEDIDOR', 'NO_MEDIDOR', 'NOMEDIDOR', 'NUMEROMEDIDOR']],
+    ['CODIGOMEDIDOR', ['CODIGOMEDIDOR', 'CODMED', 'COD_MEDIDOR', 'CODIGO_MEDIDOR']],
+    ['LOTEMEDIDOR', ['LOTEMEDIDOR', 'LOTE_MEDIDOR', 'LOTE']],
+    ['ANOMALIA', ['ANOMALIA', 'ANOMALIAS', 'ANOM']],
+    ['OBSERVACION', ['OBSERVACION', 'OBSERVACIONES', 'OBS']],
+    ['LATITUD', ['LATITUD', 'LAT', 'Y']],
+    ['LONGITUD', ['LONGITUD', 'LON', 'LNG', 'X']]
 ]);
 
 function buildHeaderMap(headers) {
@@ -412,10 +374,6 @@ function buildHeaderMap(headers) {
                 out[canon] = headers[i];
                 break;
             }
-        }
-        if (!Object.values(out).includes(headers[i])) {
-            const kn = normalize(headers[i]);
-            if (COLMAP.has(kn)) out[kn] = headers[i];
         }
     }
     return out;
@@ -453,6 +411,7 @@ function parseXLSX(file) {
    9. MARKERS / FILTERS / COUNT
    ========================================================= */
 (function renderLegend() {
+    if (!legendEl) return;
     const items = [
         ['SERVICIO SIN USO', getColor('SERVICIO SIN USO')],
         ['NO HAY MEDIDOR', getColor('NO HAY MEDIDOR')],
@@ -475,15 +434,19 @@ function parseXLSX(file) {
 })();
 
 async function handleFile(file) {
+    window.lastFileName = file.name;
+    window.currentTarea = detectTareaFromFileName(file.name);
+    if (window.currentTarea) console.log('📋 Tarea:', window.currentTarea);
+
     clearTrips();
-    if (markers) markers.clearLayers();
+    markers.clearLayers();
     allMarkers = [];
     anomalies = new Set();
-    filtersEl.innerHTML = '';
-    qEl.value = '';
-    qMedEl.value = '';
-    countEl.textContent = '';
-    dropsEl.textContent = '';
+    if (filtersEl) filtersEl.innerHTML = '';
+    if (qEl) qEl.value = '';
+    if (qMedEl) qMedEl.value = '';
+    if (countEl) countEl.textContent = '';
+    if (dropsEl) dropsEl.textContent = '';
 
     stats.edgeCalls = 0; stats.polylineCalls = 0; stats.tableCalls = 0;
     stats.memHits = 0; stats.lsHits = 0; stats.fallbacks = 0;
@@ -499,7 +462,6 @@ async function handleFile(file) {
         alert('Error al leer archivo: ' + e.message);
         return;
     }
-
     if (!rows.length) {
         alert('El archivo está vacío');
         return;
@@ -507,7 +469,6 @@ async function handleFile(file) {
 
     const headers = Object.keys(rows[0] || {});
     const hmap = buildHeaderMap(headers);
-
     const required = ['RPU', 'NOMBRE', 'DIRECCION', 'LATITUD', 'LONGITUD'];
     const missing = required.filter(k => !hmap[k]);
     if (missing.length) {
@@ -537,46 +498,41 @@ async function handleFile(file) {
             Observacion: hmap['OBSERVACION'] ? r[hmap['OBSERVACION']] : ''
         };
 
-        let walkKm2 = 0;
-        if (hmap['WALK_KM']) {
-            const v = parseFloat(r[hmap['WALK_KM']]);
-            if (isFinite(v) && v > 0) walkKm2 = 2 * v;
-        }
+        let anomRaw = (props.Anomalia || '').toString().trim();
+        if (!anomRaw || anomRaw === '-' || anomRaw === '—' || anomRaw.toUpperCase() === 'N/A') anomRaw = '';
+        props.Anomalia = anomRaw;
 
-        const color = getColor(props.Anomalia);
+        const color = getColor(anomRaw);
         const m = L.marker([lat, lon], { icon: makeDot(color) });
-
-        m.__anom = (props.Anomalia || '').toString().trim().toUpperCase();
+        m.__anom = anomRaw.toUpperCase();
         m.__text = `${props.Rpu} ${props.Nombre} ${props.Direccion}`.toLowerCase();
         m.__props = props;
-        m.__walkKm2 = walkKm2;
+        m.__medcode = (props.CodigoMedidor || '').toString().trim().toLowerCase();
         m.__id = idx;
 
+        anomalies.add(m.__anom);
         allMarkers.push(m);
         layer.addLayer(m);
     });
 
     markers.addLayer(layer);
-
     setTimeout(() => {
-        if (allMarkers.length > 0) {
-            try {
-                map.fitBounds(markers.getBounds(), { padding: [50, 50] });
-            } catch (e) {
-                map.setView([21.98, -98.99], 14);
-            }
-        } else {
-            map.setView([21.98, -98.99], 14);
+        try {
+            if (allMarkers.length) map.fitBounds(markers.getBounds(), { padding: [50, 50] });
+            else map.setView(CFE_START, 14);
+        } catch (e) {
+            map.setView(CFE_START, 14);
         }
         map.invalidateSize();
     }, 150);
 
     renderFilters();
     updateCount();
-    if (dropped) dropsEl.textContent = `Filas sin coordenadas: ${dropped}`;
+    if (dropped && dropsEl) dropsEl.textContent = `Filas sin coordenadas: ${dropped}`;
 }
 
 function renderFilters() {
+    if (!filtersEl) return;
     filtersEl.innerHTML = '';
     const sorted = Array.from(anomalies).sort();
     if (!sorted.includes('')) sorted.unshift('');
@@ -592,8 +548,8 @@ function renderFilters() {
 }
 
 function applyFilter() {
-    const q = (qEl.value || '').trim().toLowerCase();
-    const qMed = (qMedEl.value || '').trim().toLowerCase();
+    const q = (qEl && qEl.value || '').trim().toLowerCase();
+    const qMed = (qMedEl && qMedEl.value || '').trim().toLowerCase();
     const allowed = new Set(
         Array.from(filtersEl.querySelectorAll('input[type="checkbox"]'))
             .filter(cb => cb.checked)
@@ -613,423 +569,52 @@ function applyFilter() {
 }
 
 function updateCount() {
-    const total = allMarkers.length;
-    const visible = markers.getLayers().length;
-    countEl.textContent = `Mostrando ${visible.toLocaleString()} de ${total.toLocaleString()} puntos`;
-}
-
-/* =========================================================
-   10. WALKING DETECTION
-   ========================================================= */
-function autoDetectWalkingForNodes(nodes, maxWalkMeters = 80) {
-    const result = nodes.map(n => ({ ...n, walkKm2: n.walkKm2 || 0 }));
-    for (let i = 0; i < result.length - 1; i++) {
-        const a = result[i];
-        const b = result[i + 1];
-        const dist = haversineKm([a.lat, a.lon], [b.lat, b.lon]) * 1000;
-        if (dist < maxWalkMeters) {
-            const walkKm = dist / 1000;
-            a.walkKm2 = Math.max(a.walkKm2 || 0, walkKm * 2);
-            b.walkKm2 = Math.max(b.walkKm2 || 0, walkKm * 2);
-        }
-    }
-    return result;
-}
-
-function autoDetectWalking(nodes, maxWalkMeters = 80) {
-    const result = nodes.map(n => ({ ...n, walkKm2: 0 }));
-    for (let i = 0; i < result.length - 1; i++) {
-        const a = result[i];
-        const b = result[i + 1];
-        const dist = haversineKm([a.lat, a.lon], [b.lat, b.lon]) * 1000;
-        if (dist < maxWalkMeters) {
-            const walkKm = dist / 1000;
-            a.walkKm2 = Math.max(a.walkKm2 || 0, walkKm * 2);
-            b.walkKm2 = Math.max(b.walkKm2 || 0, walkKm * 2);
-        }
-    }
-    return result;
+    if (!countEl) return;
+    countEl.textContent = `Mostrando ${markers.getLayers().length.toLocaleString()} de ${allMarkers.length.toLocaleString()} puntos`;
 }
 
 function getVisibleNodes() {
-    const arr = markers.getLayers().filter(l => typeof l.getLatLng === 'function');
-    const defM = Math.max(0, parseFloat(walkDefaultEl.value) || 0);
+    const nodes = [];
+    // Usar allMarkers filtrados por los que están en el cluster visible
+    const visibleSet = new Set(markers.getLayers());
+    allMarkers.forEach((m) => {
+        if (!visibleSet.has(m) && markers.hasLayer(m) === false) {
+            // si el filtro los quitó del cluster, no van
+            if (!markers.hasLayer(m)) return;
+        }
+        // Preferir los actualmente en markers
+        if (!markers.hasLayer(m) && !visibleSet.has(m)) return;
 
-    let nodes = arr.map((m, i) => ({
-        id: m.__id ?? i,
-        lat: m.getLatLng().lat,
-        lon: m.getLatLng().lng,
-        props: m.__props || {},
-        walkKm2: (m.__walkKm2 && m.__walkKm2 > 0) ? m.__walkKm2 : (defM > 0 ? 2 * (defM / 1000) : 0)
-    }));
-
-    const MAX_WALK_METERS = 80;
-    nodes = autoDetectWalkingForNodes(nodes, MAX_WALK_METERS);
+        const ll = m.getLatLng();
+        const props = m.__props || {};
+        nodes.push({
+            id: nodes.length,
+            lat: ll.lat,
+            lon: ll.lng,
+            rpu: String(props.Rpu || '').trim() || null,
+            props: props
+        });
+    });
+    // Fallback: si markers.getLayers vacío por cluster, usar allMarkers filtrados por checkbox
+    if (!nodes.length && allMarkers.length) {
+        allMarkers.forEach((m) => {
+            const ll = m.getLatLng();
+            const props = m.__props || {};
+            nodes.push({
+                id: nodes.length,
+                lat: ll.lat,
+                lon: ll.lng,
+                rpu: String(props.Rpu || '').trim() || null,
+                props: props
+            });
+        });
+    }
     return nodes;
 }
 
 /* =========================================================
-   11. GREEDY + 2-OPT (legacy / phased)
+   10. LIVE LAYER + BUILD TRIP (parking medoid + caminata 1 sentido)
    ========================================================= */
-function greedyHaversine(nodes) {
-    const start = [21.981055, -98.998532];
-    const V = 90;
-    const DW = parseFloat(dwellEl.value) || 0;
-    const BUD = 390;
-    const DIRECTION_PENALTY = 2.0;
-
-    let processedNodes = autoDetectWalking(nodes, 80);
-    const sortedNodes = [...processedNodes].sort((a, b) => {
-        const angleA = Math.atan2(a.lat - start[0], a.lon - start[1]);
-        const angleB = Math.atan2(b.lat - start[0], b.lon - start[1]);
-        if (Math.abs(angleA - angleB) < 0.1) {
-            return haversineKm(start, [a.lat, a.lon]) - haversineKm(start, [b.lat, b.lon]);
-        }
-        return angleA - angleB;
-    });
-
-    const remaining = new Set(sortedNodes.map((_, i) => i));
-    const trips = [];
-    const unassigned = [];
-
-    while (remaining.size) {
-        let seq = [];
-        let timeMin = 0;
-        let cur = start;
-        let prevAngle = null;
-
-        while (remaining.size) {
-            let bestIdx = null;
-            let bestAdd = Infinity;
-
-            remaining.forEach(i => {
-                const p = sortedNodes[i];
-                const tr = travelMinH(cur, [p.lat, p.lon], V);
-                const w = walkMin2(p.walkKm2);
-                const back = travelMinH([p.lat, p.lon], start, V).min;
-                let add = tr.min + w + DW + back;
-
-                if (prevAngle !== null) {
-                    const currentAngle = Math.atan2(p.lat - cur[0], p.lon - cur[1]);
-                    const angleDiff = Math.abs(currentAngle - prevAngle);
-                    const diff = Math.min(angleDiff, 2 * Math.PI - angleDiff);
-                    if (diff > Math.PI / 2) add += DIRECTION_PENALTY;
-                }
-
-                if (timeMin + add <= BUD && add < bestAdd) {
-                    bestAdd = add;
-                    bestIdx = i;
-                }
-            });
-
-            if (bestIdx === null) break;
-
-            const p = sortedNodes[bestIdx];
-            const tr = travelMinH(cur, [p.lat, p.lon], V);
-            const w = walkMin2(p.walkKm2);
-
-            prevAngle = Math.atan2(p.lat - cur[0], p.lon - cur[1]);
-            timeMin += tr.min + w + DW;
-            seq.push(p);
-            cur = [p.lat, p.lon];
-            remaining.delete(bestIdx);
-        }
-
-        if (seq.length) {
-            const back = travelMinH(cur, start, V);
-            timeMin += back.min;
-            trips.push({ seq });
-        } else if (remaining.size) {
-            const first = remaining.values().next().value;
-            unassigned.push(sortedNodes[first]);
-            remaining.delete(first);
-        }
-    }
-
-    return { trips, unassigned };
-}
-
-function buildNeighborMap(seq, K) {
-    const m = new Map();
-    for (let i = 0; i < seq.length; i++) {
-        const a = seq[i];
-        const dists = [];
-        for (let j = 0; j < seq.length; j++) {
-            if (i === j) continue;
-            const b = seq[j];
-            const d = haversineKm([a.lat, a.lon], [b.lat, b.lon]);
-            dists.push([j, d]);
-        }
-        dists.sort((x, y) => x[1] - y[1]);
-        const set = new Set(dists.slice(0, Math.min(K, dists.length)).map(x => seq[x[0]].id));
-        m.set(a.id, set);
-    }
-    return m;
-}
-
-async function twoOptTable(seq, idxMap, mat, iterMax, timeMs, stopInfo) {
-    const n = seq.length;
-    if (n < 3) { stopInfo.reason = 'short'; return seq.slice(); }
-    let route = seq.slice();
-    let improved = true, iter = 0;
-    const t0 = nowMs();
-    const dur = (A, B) => mat[idxMap(A)][idxMap(B)];
-
-    while (improved && iter < iterMax && (nowMs() - t0) < timeMs) {
-        improved = false;
-        iter++;
-        for (let i = 0; i < n - 1 && (nowMs() - t0) < timeMs; i++) {
-            for (let k = i + 1; k < n && (nowMs() - t0) < timeMs; k++) {
-                const A = (i === 0) ? 'START' : route[i - 1].id;
-                const B = route[i].id;
-                const C = route[k].id;
-                const D = (k === n - 1) ? 'START' : route[k + 1].id;
-                const before = (A === 'START' ? dur('START', B) : dur(A, B)) + (D === 'START' ? dur(C, 'START') : dur(C, D));
-                const after  = (A === 'START' ? dur('START', C) : dur(A, C)) + (D === 'START' ? dur(B, 'START') : dur(B, D));
-                if (after + 1e-6 < before) {
-                    const seg = route.slice(i, k + 1).reverse();
-                    route.splice(i, k - i + 1, ...seg);
-                    improved = true;
-                    break;
-                }
-            }
-            if (improved) break;
-        }
-    }
-    stopInfo.iter = iter;
-    stopInfo.ms = Math.round(nowMs() - t0);
-    stopInfo.reason = (!improved && iter < iterMax && stopInfo.ms < timeMs) ? 'no_improve'
-        : (iter >= iterMax ? 'iter' : (stopInfo.ms >= timeMs ? 'time' : 'done'));
-    return route;
-}
-
-async function twoOptOSRM(seq, start, useK, neigh, iterMax, timeMs, stopInfo) {
-    const n = seq.length;
-    if (n < 3) { stopInfo.reason = 'short'; return seq.slice(); }
-    let route = seq.slice();
-    let improved = true, iter = 0;
-    const t0 = nowMs();
-    const DIRECTION_PENALTY = 2.0;
-
-    while (improved && iter < iterMax && (nowMs() - t0) < timeMs) {
-        improved = false;
-        iter++;
-        for (let i = 0; i < n - 1 && (nowMs() - t0) < timeMs; i++) {
-            for (let k = i + 1; k < n && (nowMs() - t0) < timeMs; k++) {
-                const A = (i === 0) ? null : route[i - 1];
-                const B = route[i];
-                const C = route[k];
-                const D = (k === n - 1) ? null : route[k + 1];
-
-                if (useK) {
-                    const NB = neigh.get(B.id);
-                    const NA = A ? neigh.get(A.id) : null;
-                    const ND = D ? neigh.get(D.id) : null;
-                    const cond = (NB && NB.has(C.id)) || (NA && NA.has(C.id)) || (ND && ND.has(B.id));
-                    if (!cond) continue;
-                }
-
-                const before = (A ? (await osrmEdge([A.lat, A.lon], [B.lat, B.lon])).min : 0)
-                    + (D ? (await osrmEdge([C.lat, C.lon], [D.lat, D.lon])).min : 0);
-                const after = (A ? (await osrmEdge([A.lat, A.lon], [C.lat, C.lon])).min : (await osrmEdge(start, [C.lat, C.lon])).min)
-                    + (D ? (await osrmEdge([B.lat, B.lon], [D.lat, D.lon])).min : (await osrmEdge([B.lat, B.lon], start)).min);
-
-                let penaltyBefore = 0, penaltyAfter = 0;
-                // (penalty logic left as-is)
-
-                const beforeTotal = before + penaltyBefore;
-                const afterTotal  = after  + penaltyAfter;
-
-                if (afterTotal + 1e-6 < beforeTotal) {
-                    const seg = route.slice(i, k + 1).reverse();
-                    route.splice(i, k - i + 1, ...seg);
-                    improved = true;
-                    break;
-                }
-            }
-            if (improved) break;
-        }
-    }
-    stopInfo.iter = iter;
-    stopInfo.ms = Math.round(nowMs() - t0);
-    stopInfo.reason = (!improved && iter < iterMax && stopInfo.ms < timeMs) ? 'no_improve'
-        : (iter >= iterMax ? 'iter' : (stopInfo.ms >= timeMs ? 'time' : 'done'));
-    return route;
-}
-
-async function buildTripsPhased(nodes) {
-    const start = [21.981055, -98.998532];
-    const DW = Math.max(0, parseFloat(dwellEl.value) || 0);
-    const pre = greedyHaversine(nodes);
-    const trips = [];
-    const unassigned = pre.unassigned;
-    osrmStatus.textContent = 'calculando (fase OSRM)…';
-
-    for (const t of pre.trips) {
-        let seq = t.seq;
-        const useK = !!useKEl.checked;
-        const K = Math.max(3, Math.min(50, parseInt(kValueEl.value) || 10));
-        const neigh = useK ? buildNeighborMap(seq, K) : null;
-        const useTable = !!useTableEl.checked && seq.length > 0;
-        const iterMax = Math.max(50, Math.min(2000, parseInt(optIterMaxEl.value) || 300));
-        const timeMs  = Math.max(100, Math.min(60000, parseInt(optTimeMsEl.value) || 2500));
-        let idxMap = null;
-        let matDur = null;
-        let matDist = null;
-        const stopInfo = { reason: '', iter: 0, ms: 0 };
-
-        if (useTable) {
-            const coords = [start, ...seq.map(p => [p.lat, p.lon])];
-            const table = await osrmTable(coords);
-            if (table && table.durations) {
-                matDur = table.durations;
-                matDist = table.distances || null;
-                idxMap = (id) => (id === 'START' ? 0 : seq.findIndex(x => x.id === id) + 1);
-                if (cb2opt.checked && seq.length >= 3) {
-                    seq = await twoOptTable(seq, idxMap, matDur, iterMax, timeMs, stopInfo);
-                }
-            } else if (cb2opt.checked && seq.length >= 3) {
-                seq = await twoOptOSRM(seq, start, useK, neigh, iterMax, timeMs, stopInfo);
-            }
-        } else if (cb2opt.checked && seq.length >= 3) {
-            seq = await twoOptOSRM(seq, start, useK, neigh, iterMax, timeMs, stopInfo);
-        }
-
-        let trip = {
-            points: [], timeMin: 0, distKm: 0, line: [],
-            walkKm2Total: 0, walkMin2Total: 0, optStop: stopInfo
-        };
-
-        let prev = start;
-        const pathCoords = [start];
-
-        for (let idx = 0; idx < seq.length; idx++) {
-            const p = seq[idx];
-            let e;
-            if (matDur) {
-                const ia = (prev === start) ? 0 : idxMap(seq[idx - 1].id);
-                const ib = idxMap(p.id);
-                e = {
-                    min: matDur[ia][ib] || 0,
-                    km: matDist ? (matDist[ia][ib] || 0) / 1000 : haversineKm(prev, [p.lat, p.lon])
-                };
-            } else {
-                e = await osrmEdge(prev, [p.lat, p.lon]);
-            }
-
-            const w2 = p.walkKm2 || 0;
-            const wMin = walkMin2(w2);
-
-            trip.timeMin += e.min + wMin + DW;
-            trip.distKm  += e.km;
-            trip.walkKm2Total += w2;
-            trip.walkMin2Total += wMin;
-            trip.points.push({ ...p, seq: idx + 1, timeFromPrev: e.min });
-
-            pathCoords.push([p.lat, p.lon]);
-            prev = [p.lat, p.lon];
-        }
-
-        if (seq.length) {
-            let backE;
-            if (matDur) {
-                const lastIdx = idxMap(seq[seq.length - 1].id);
-                backE = {
-                    min: matDur[lastIdx][0] || 0,
-                    km: matDist ? (matDist[lastIdx][0] || 0) / 1000 : haversineKm(prev, start)
-                };
-            } else {
-                backE = await osrmEdge(prev, start);
-            }
-            trip.timeMin += backE.min;
-            trip.distKm  += backE.km;
-            pathCoords.push(start);
-        }
-
-        const poly = await osrmPolyline(pathCoords);
-        trip.line = poly;
-        trips.push(trip);
-    }
-
-    return { trips, unassigned };
-}
-
-/* =========================================================
-   12. TRIPS FROM BACKEND ORDER
-   ========================================================= */
-function clusterSequenceByProximity(orderedNodes, maxWalkKm = 0.28) {
-    if (!orderedNodes || !orderedNodes.length) return [];
-    const clusters = [];
-    let current = [orderedNodes[0]];
-    for (let i = 1; i < orderedNodes.length; i++) {
-        const prev = current[current.length - 1];
-        const next = orderedNodes[i];
-        const d = haversineKm([prev.lat, prev.lon], [next.lat, next.lon]);
-        if (d <= maxWalkKm) {
-            current.push(next);
-        } else {
-            clusters.push(current);
-            current = [next];
-        }
-    }
-    if (current.length) clusters.push(current);
-    return clusters;
-}
-
-// Capa temporal para el dibujo en vivo
-
-function clearLiveLayer() {
-    if (liveLayer) {
-        map.removeLayer(liveLayer);
-        liveLayer = null;
-    }
-}
-
-function drawLivePartial(trip, color) {
-    clearLiveLayer();
-    liveLayer = L.layerGroup().addTo(map);
-
-    // Línea de vehículo (si hay)
-    if (trip.line && trip.line.length > 1) {
-        L.polyline(trip.line, { color, weight: 3, opacity: 0.85 }).addTo(liveLayer);
-    }
-
-    // Caminatas naranja
-    (trip.walkSegments || []).forEach(seg => {
-        L.polyline([seg.from, seg.to], {
-            color: '#ff7f00', weight: 2.5, opacity: 0.9, dashArray: '6 6'
-        }).addTo(liveLayer);
-    });
-
-    // Marcadores numerados
-    trip.points.forEach((p, i) => {
-        const colorAnom = getColor((p.props && p.props.Anomalia) || '');
-        const icon = L.divIcon({
-            className: '',
-            html: `<div style="
-                background:${colorAnom};color:#fff;border-radius:50%;
-                width:22px;height:22px;display:flex;align-items:center;
-                justify-content:center;font-size:10px;font-weight:700;
-                border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);
-            ">${i + 1}</div>`,
-            iconSize: [22, 22],
-            iconAnchor: [11, 11]
-        });
-        L.marker([p.lat, p.lon], { icon }).addTo(liveLayer);
-    });
-
-    // Parking
-    (trip.parkings || []).forEach(pk => {
-        L.marker([pk.lat, pk.lon], {
-            icon: L.divIcon({
-                className: '',
-                html: `<div style="font-size:18px;filter:drop-shadow(0 1px 2px #000)">🅿️</div>`,
-                iconSize: [24, 24], iconAnchor: [12, 12]
-            })
-        }).addTo(liveLayer);
-    });
-}
-
 function clearLiveLayer() {
     if (liveLayer) {
         map.removeLayer(liveLayer);
@@ -1038,19 +623,29 @@ function clearLiveLayer() {
 }
 
 function ensureLiveLayer() {
-    if (!liveLayer) {
-        liveLayer = L.layerGroup().addTo(map);
-    }
+    if (!liveLayer) liveLayer = L.layerGroup().addTo(map);
     return liveLayer;
 }
 
-async function buildTripsFromOrder(orderedNodes, dayIndex = 0, onProgress = null) {
-    const start = [21.981055, -98.998532];
-    const DW = Math.max(0, parseFloat(dwellEl && dwellEl.value) || 0.25);
-    const Vw = Math.max(0.1, parseFloat(walkSpeedEl && walkSpeedEl.value) || 3.5);
-    const color = routeColors[dayIndex % routeColors.length];
+/**
+ * Dibuja el orden del backend.
+ * opts.parking / opts.dwellMin / opts.backendTimeMin / opts.maxWalkKm
+ */
+async function buildTripsFromOrder(orderedNodes, dayIndex = 0, onProgress = null, opts = {}) {
+    const MAX_WALK_KM = opts.maxWalkKm != null ? opts.maxWalkKm : MAX_WALK_KM_DEFAULT;
+    const Vw = Math.max(0.1, parseFloat(walkSpeedEl && walkSpeedEl.value) || 4.0);
 
-    const clusters = clusterSequenceByProximity(orderedNodes, 0.28);
+    let DW;
+    if (dwellEl && dwellEl.value != null && String(dwellEl.value).trim() !== '') {
+        DW = Math.max(0, parseFloat(dwellEl.value) || 0);
+    } else if (opts.dwellMin != null && isFinite(opts.dwellMin)) {
+        DW = Math.max(0, Number(opts.dwellMin));
+    } else {
+        DW = 0.20;
+    }
+
+    const color = routeColors[dayIndex % routeColors.length];
+    const layer = ensureLiveLayer();
 
     const trip = {
         points: [],
@@ -1061,229 +656,211 @@ async function buildTripsFromOrder(orderedNodes, dayIndex = 0, onProgress = null
         walkKm2Total: 0,
         walkMin2Total: 0,
         parkings: [],
-        optStop: { reason: 'backend', iter: 0, ms: 0 }
+        backendTimeMin: opts.backendTimeMin != null ? Number(opts.backendTimeMin) : null,
+        dwellUsed: DW,
+        orderSource: opts.orderSource || ''
     };
 
-    let prevParking = start;
-    const vehiclePath = [start];
-    const layer = ensureLiveLayer();
+    if (!orderedNodes.length) return { trips: [trip], unassigned: [] };
 
-    // Punto de inicio CFE
-    L.circleMarker(start, {
+    const backendPark = opts.parking && isFinite(opts.parking.lat) && isFinite(opts.parking.lon)
+        ? { lat: opts.parking.lat, lon: opts.parking.lon, rpu: opts.parking.rpu || null }
+        : null;
+
+    const mainParking = backendPark || {
+        lat: orderedNodes[0].lat,
+        lon: orderedNodes[0].lon,
+        rpu: orderedNodes[0].rpu || null
+    };
+    trip.parkings.push(mainParking);
+
+    L.marker([mainParking.lat, mainParking.lon], {
+        icon: L.divIcon({
+            className: '',
+            html: `<div style="background:#fff;border:2px solid #e74c3c;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:bold;color:#e74c3c;box-shadow:0 1px 4px rgba(0,0,0,.35)">P</div>`,
+            iconSize: [26, 26],
+            iconAnchor: [13, 13]
+        })
+    }).addTo(layer).bindTooltip('Parking (medoid)', { direction: 'top' });
+
+    // --- Ida CFE → parking (sí cuenta) ---
+    L.circleMarker(CFE_START, {
         radius: 8, color: '#003087', fillColor: '#003087', fillOpacity: 1, weight: 2
     }).addTo(layer).bindTooltip('CFE', { permanent: false });
 
+    const vehiclePath = [CFE_START.slice()];
+    const driveToPark = await osrmEdge(CFE_START, [mainParking.lat, mainParking.lon]);
+    const cfeGoMin = driveToPark.min;
+    const cfeGoKm = driveToPark.km;
+    vehiclePath.push([mainParking.lat, mainParking.lon]);
+    try {
+        const polyGo = await osrmPolyline([CFE_START, [mainParking.lat, mainParking.lon]]);
+        L.polyline(polyGo, { color, weight: 4, opacity: 0.85 }).addTo(layer);
+    } catch (e) {
+        L.polyline([CFE_START, [mainParking.lat, mainParking.lon]], {
+            color, weight: 4, opacity: 0.7
+        }).addTo(layer);
+    }
+
+    // Acumulados de campo (solo si no hay backendTimeMin)
+    let fieldMin = 0;
+    let fieldWalkKm = 0;
+    let fieldWalkMin = 0;
+    let fieldDriveKm = 0;
+
+    let prevLL = [mainParking.lat, mainParking.lon];
     let doneCount = 0;
     const totalCount = orderedNodes.length;
 
-    for (let ci = 0; ci < clusters.length; ci++) {
-        const cluster = clusters[ci];
-        const parking = cluster[0]; // primer punto del grupo = parking
+    for (let i = 0; i < orderedNodes.length; i++) {
+        const p = orderedNodes[i];
+        const here = [p.lat, p.lon];
+        const distKm = haversineKm(prevLL, here);
 
-        // Movimiento en auto al parking
-        const drive = await osrmEdge(prevParking, [parking.lat, parking.lon]);
-        trip.timeMin += drive.min;
-        trip.distKm  += drive.km;
-        vehiclePath.push([parking.lat, parking.lon]);
-        trip.parkings.push({ lat: parking.lat, lon: parking.lon });
-
-        // Dibujar tramo de auto en vivo
-        try {
-            const polyCoords = await osrmPolyline([prevParking, [parking.lat, parking.lon]]);
-            L.polyline(polyCoords, {
-                color: color, weight: 4, opacity: 0.85
-            }).addTo(layer);
-        } catch (e) {
-            L.polyline([prevParking, [parking.lat, parking.lon]], {
-                color: color, weight: 4, opacity: 0.7
-            }).addTo(layer);
+        if (distKm <= MAX_WALK_KM) {
+            const wMin = (distKm / Vw) * 60;
+            fieldMin += wMin;
+            fieldWalkKm += distKm;
+            fieldWalkMin += wMin;
+            if (distKm > 0.001) {
+                trip.walkSegments.push({ from: prevLL.slice(), to: here.slice() });
+                L.polyline([prevLL, here], {
+                    color: '#ff7f00', weight: 3, opacity: 0.9, dashArray: '6 4'
+                }).addTo(layer);
+            }
+        } else if (distKm > 0.001) {
+            const drive = await osrmEdge(prevLL, here);
+            fieldMin += drive.min;
+            fieldDriveKm += drive.km;
+            vehiclePath.push(here);
+            try {
+                const poly = await osrmPolyline([prevLL, here]);
+                L.polyline(poly, { color, weight: 4, opacity: 0.85 }).addTo(layer);
+            } catch (e) {
+                L.polyline([prevLL, here], { color, weight: 4, opacity: 0.7 }).addTo(layer);
+            }
         }
 
-        // Icono de parking
-        L.marker([parking.lat, parking.lon], {
+        fieldMin += DW;
+
+        const seqNum = trip.points.length + 1;
+        const pr = p.props || {};
+        const anomColor = getColor(pr.Anomalia || '');
+        L.marker(here, {
             icon: L.divIcon({
                 className: '',
-                html: `<div style="background:#fff;border:2px solid #e74c3c;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:bold;color:#e74c3c;box-shadow:0 1px 4px rgba(0,0,0,.3)">P</div>`,
-                iconSize: [22, 22],
-                iconAnchor: [11, 11]
+                html: `<div style="background:${anomColor};color:#fff;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)">${seqNum}</div>`,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12]
             })
-        }).addTo(layer);
+        }).addTo(layer).bindTooltip(`${seqNum}. ${pr.Rpu || p.rpu || ''}`, { direction: 'top' });
 
-        let walkPrev = parking;
+        trip.points.push({
+            ...p,
+            props: pr,
+            seq: seqNum,
+            parking: { lat: mainParking.lat, lon: mainParking.lon },
+            walkKmFromPrev: distKm
+        });
 
-        for (let i = 0; i < cluster.length; i++) {
-            const p = cluster[i];
-            const distFromPrev = (i === 0)
-                ? 0
-                : haversineKm([walkPrev.lat, walkPrev.lon], [p.lat, p.lon]);
+        prevLL = here;
+        doneCount++;
+        if (onProgress) onProgress(doneCount, totalCount, dayIndex);
+        // Dibujo servicio por servicio
+        await new Promise(r => setTimeout(r, 40));
+    }
 
-            if (i > 0) {
-                const wMin = (distFromPrev / Vw) * 60;
-                trip.timeMin += wMin;
-                trip.walkKm2Total += distFromPrev;
-                trip.walkMin2Total += wMin;
-
-                if (distFromPrev > 0.001) {
-                    trip.walkSegments.push({
-                        from: [walkPrev.lat, walkPrev.lon],
-                        to:   [p.lat, p.lon]
-                    });
-                    // Línea naranja de caminata en vivo
-                    L.polyline(
-                        [[walkPrev.lat, walkPrev.lon], [p.lat, p.lon]],
-                        { color: '#ff7f00', weight: 3, opacity: 0.9, dashArray: '6 4' }
-                    ).addTo(layer);
-                }
-            }
-
-            // Marcador numerado del servicio
-            const seqNum = trip.points.length + 1;
-            const anomColor = getColor((p.props && p.props.Anomalia) || '');
-            L.marker([p.lat, p.lon], {
-                icon: L.divIcon({
-                    className: '',
-                    html: `<div style="background:${anomColor};color:#fff;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)">${seqNum}</div>`,
-                    iconSize: [24, 24],
-                    iconAnchor: [12, 12]
-                })
-            }).addTo(layer).bindTooltip(`${seqNum}. ${(p.props && p.props.Rpu) || ''}`, { direction: 'top' });
-
-            trip.points.push({
-                ...p,
-                seq: seqNum,
-                parking: { lat: parking.lat, lon: parking.lon },
-                walkKmFromPrev: distFromPrev,
-                walkKmFromParking: i === 0 ? 0 : haversineKm([parking.lat, parking.lon], [p.lat, p.lon])
-            });
-            trip.timeMin += DW;
-            walkPrev = p;
-
-            doneCount++;
-            if (onProgress) onProgress(doneCount, totalCount, dayIndex);
-
-            // Pequeña pausa para que se vea el dibujo (ajusta 15–40 ms)
-            await new Promise(r => setTimeout(r, 60));
-        }
-
-        // Regreso a pie al parking (si hay más de 1 punto)
-        if (cluster.length > 1) {
-            const backW = haversineKm([walkPrev.lat, walkPrev.lon], [parking.lat, parking.lon]);
-            const backMin = (backW / Vw) * 60;
-            trip.timeMin += backMin;
-            trip.walkKm2Total += backW;
-            trip.walkMin2Total += backMin;
+    // Regreso al parking (campo)
+    const backKm = haversineKm(prevLL, [mainParking.lat, mainParking.lon]);
+    if (backKm > 0.001) {
+        if (backKm <= MAX_WALK_KM * 1.5) {
+            const wMin = (backKm / Vw) * 60;
+            fieldMin += wMin;
+            fieldWalkKm += backKm;
+            fieldWalkMin += wMin;
             trip.walkSegments.push({
-                from: [walkPrev.lat, walkPrev.lon],
-                to:   [parking.lat, parking.lon]
+                from: prevLL.slice(),
+                to: [mainParking.lat, mainParking.lon]
             });
-            L.polyline(
-                [[walkPrev.lat, walkPrev.lon], [parking.lat, parking.lon]],
-                { color: '#ff7f00', weight: 3, opacity: 0.7, dashArray: '6 4' }
-            ).addTo(layer);
-        }
-
-        prevParking = [parking.lat, parking.lon];
-    }
-
-    // Regreso final a CFE
-    if (orderedNodes.length) {
-        const backE = await osrmEdge(prevParking, start);
-        trip.timeMin += backE.min;
-        trip.distKm  += backE.km;
-        vehiclePath.push(start);
-
-        try {
-            const polyBack = await osrmPolyline([prevParking, start]);
-            L.polyline(polyBack, { color: color, weight: 4, opacity: 0.85 }).addTo(layer);
-        } catch (e) {
-            L.polyline([prevParking, start], { color: color, weight: 4, opacity: 0.7 }).addTo(layer);
+            L.polyline([prevLL, [mainParking.lat, mainParking.lon]], {
+                color: '#ff7f00', weight: 3, opacity: 0.7, dashArray: '6 4'
+            }).addTo(layer);
+        } else {
+            const drive = await osrmEdge(prevLL, [mainParking.lat, mainParking.lon]);
+            fieldMin += drive.min;
+            fieldDriveKm += drive.km;
+            vehiclePath.push([mainParking.lat, mainParking.lon]);
+            try {
+                const poly = await osrmPolyline([prevLL, [mainParking.lat, mainParking.lon]]);
+                L.polyline(poly, { color, weight: 3, opacity: 0.75 }).addTo(layer);
+            } catch (e) {
+                L.polyline([prevLL, [mainParking.lat, mainParking.lon]], {
+                    color, weight: 3, opacity: 0.7
+                }).addTo(layer);
+            }
         }
     }
 
-    trip.line = await osrmPolyline(vehiclePath);
+    // --- Regreso parking → CFE (sí cuenta) ---
+    const driveHome = await osrmEdge([mainParking.lat, mainParking.lon], CFE_START);
+    const cfeBackMin = driveHome.min;
+    const cfeBackKm = driveHome.km;
+    vehiclePath.push(CFE_START.slice());
+    try {
+        const polyBack = await osrmPolyline([[mainParking.lat, mainParking.lon], CFE_START]);
+        L.polyline(polyBack, { color, weight: 4, opacity: 0.85 }).addTo(layer);
+    } catch (e) {
+        L.polyline([[mainParking.lat, mainParking.lon], CFE_START], {
+            color, weight: 4, opacity: 0.7
+        }).addTo(layer);
+    }
+
+    if (vehiclePath.length >= 2) {
+        try { trip.line = await osrmPolyline(vehiclePath); }
+        catch (e) { trip.line = vehiclePath; }
+    } else {
+        trip.line = vehiclePath;
+    }
+
+    // Lectura = backend ML (no volver a sumar dwell+walk encima).
+    // Total = lectura + ida/vuelta CFE.
+    const lecturaMin = (trip.backendTimeMin != null && isFinite(trip.backendTimeMin))
+        ? Number(trip.backendTimeMin)
+        : fieldMin;
+    const trasladoCfeMin = cfeGoMin + cfeBackMin;
+
+    trip.lecturaMin = lecturaMin;
+    trip.trasladoCfeMin = trasladoCfeMin;
+    trip.timeMin = lecturaMin + trasladoCfeMin;
+    trip.walkKm2Total = fieldWalkKm;
+    trip.walkMin2Total = fieldWalkMin;
+    trip.distKm = cfeGoKm + cfeBackKm + fieldDriveKm;
+
+    console.log(
+        `⏱️ Lectura: ${lecturaMin.toFixed(0)} min` +
+        (trip.backendTimeMin != null ? ' (backend ML)' : ' (front)') +
+        ` | Traslado CFE: ${trasladoCfeMin.toFixed(0)} min` +
+        ` | Total: ${trip.timeMin.toFixed(0)} min`
+    );
+
     return { trips: [trip], unassigned: [] };
 }
+
 /* =========================================================
-   13. CLEAR / DRAW / makeSeqIcon / makeParkingIcon /  RENDER TRIPS
+   11. CLEAR / RENDER TRIPS
    ========================================================= */
 function clearTrips() {
     tripLayers.forEach(g => map.removeLayer(g));
     tripLayers.clear();
-    if (typeof walkLayers !== 'undefined' && walkLayers) {
-        walkLayers.forEach(g => map.removeLayer(g));
-        walkLayers.clear();
-    }
-}
-
-function drawWalkingDashes(tripPoints, dayIdx) {
-    const g = L.layerGroup();
-    const walkPoints = tripPoints.filter(p => (p.walkKm2 || 0) > 0);
-    if (walkPoints.length === 0) return;
-
-    if (walkPoints.length > 1) {
-        const walkCoords = walkPoints.map(p => [p.lat, p.lon]);
-        L.polyline(walkCoords, {
-            color: '#ff7f00', weight: 5, opacity: 0.9,
-            dashArray: '10,6', lineJoin: 'round'
-        }).addTo(g);
-    }
-
-    const startWalk = walkPoints[0];
-    if (startWalk) {
-        L.marker([startWalk.lat, startWalk.lon], {
-            icon: L.divIcon({
-                className: '',
-                html: `<div style="font-size:28px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));">🚐</div>`,
-                iconSize: [32, 32], iconAnchor: [16, 16]
-            })
-        }).addTo(g);
-    }
-
-    walkPoints.forEach((p, idx) => {
-        if (idx === 0) return;
-        L.marker([p.lat, p.lon], {
-            icon: L.divIcon({
-                className: '',
-                html: `<div style="font-size:22px; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.3));">🚶‍♂️</div>`,
-                iconSize: [28, 28], iconAnchor: [14, 14]
-            })
-        }).addTo(g);
-    });
-
-    if (walkPoints.length === 1) {
-        const p = walkPoints[0];
-        L.marker([p.lat, p.lon], {
-            icon: L.divIcon({
-                className: '',
-                html: `<div style="font-size:28px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));">🚐</div>`,
-                iconSize: [32, 32], iconAnchor: [16, 16]
-            })
-        }).addTo(g);
-        L.marker([p.lat + 0.0001, p.lon + 0.0001], {
-            icon: L.divIcon({
-                className: '',
-                html: `<div style="font-size:22px; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.3));">🚶‍♂️</div>`,
-                iconSize: [28, 28], iconAnchor: [14, 14]
-            })
-        }).addTo(g);
-    }
-
-    g.addTo(map);
-    walkLayers.set(dayIdx, g);
+    walkLayers.forEach(g => map.removeLayer(g));
+    walkLayers.clear();
+    clearLiveLayer();
 }
 
 function makeSeqIcon(num, anomColor) {
     return L.divIcon({
         className: '',
-        html: `<div style="
-            width:24px;height:24px;border-radius:50%;
-            background:${anomColor || '#1f78b4'};
-            border:2px solid #fff;
-            box-shadow:0 1px 5px rgba(0,0,0,0.45);
-            color:#fff;font-weight:700;font-size:11px;
-            display:flex;align-items:center;justify-content:center;
-            font-family:system-ui,sans-serif;
-        ">${num}</div>`,
+        html: `<div style="width:24px;height:24px;border-radius:50%;background:${anomColor || '#1f78b4'};border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,0.45);color:#fff;font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;">${num}</div>`,
         iconSize: [24, 24],
         iconAnchor: [12, 12]
     });
@@ -1292,11 +869,7 @@ function makeSeqIcon(num, anomColor) {
 function makeParkingIcon() {
     return L.divIcon({
         className: '',
-        html: `<div style="
-            font-size:20px;
-            filter:drop-shadow(0 1px 3px rgba(0,0,0,0.55));
-            line-height:1;
-        ">🅿️</div>`,
+        html: `<div style="font-size:20px;filter:drop-shadow(0 1px 3px rgba(0,0,0,0.55));line-height:1;">🅿️</div>`,
         iconSize: [24, 24],
         iconAnchor: [12, 12]
     });
@@ -1308,11 +881,7 @@ function renderTrips(data) {
 
     const { trips } = data;
     let bounds = [];
-    let totalPts = 0;
-    let totalMin = 0;
-    let totalKm = 0;
-    let totalWalkKm = 0;
-    let totalWalkMin = 0;
+    let totalPts = 0, totalMin = 0, totalKm = 0, totalWalkKm = 0, totalWalkMin = 0;
 
     trips.forEach((t, di) => {
         const dayNum = di + 1;
@@ -1320,62 +889,49 @@ function renderTrips(data) {
         const g = L.layerGroup();
         const wg = L.layerGroup();
 
-        // Ruta del vehículo
         if (t.line && t.line.length > 1) {
-            L.polyline(t.line, {
-                color: dayColor,
-                weight: 4,
-                opacity: 0.9
-            }).addTo(g);
+            L.polyline(t.line, { color: dayColor, weight: 4, opacity: 0.9 }).addTo(g);
             t.line.forEach(ll => bounds.push(L.latLng(ll[0], ll[1])));
         }
 
-        // Caminata (naranja punteado)
         if (t.walkSegments && t.walkSegments.length) {
             t.walkSegments.forEach(seg => {
                 L.polyline([seg.from, seg.to], {
-                    color: '#ff7f00',
-                    weight: 3,
-                    opacity: 0.85,
-                    dashArray: '6, 8'
+                    color: '#ff7f00', weight: 3, opacity: 0.85, dashArray: '6, 8'
                 }).addTo(wg);
             });
         }
 
-        // Puntos numerados con color de anomalía
         if (t.points && t.points.length) {
             t.points.forEach((p, i) => {
-                const pr = p.props || p.__props || {};
-                const anomColor = getColor(pr.Anomalia || p.__anom || '');
+                const pr = p.props || {};
+                const anomColor = getColor(pr.Anomalia || '');
                 const num = p.seq || (i + 1);
-
-                const marker = L.marker([p.lat, p.lon], {
-                    icon: makeSeqIcon(num, anomColor)
-                });
-
+                const marker = L.marker([p.lat, p.lon], { icon: makeSeqIcon(num, anomColor) });
+                const rpuKey = String(pr.Rpu || p.rpu || '').trim();
+                const alerts = (window.anomalyAlerts && window.anomalyAlerts[rpuKey]) || [];
+                let alertHtml = '';
+                if (alerts.length) {
+                    alertHtml = '<br><span style="color:#b45309;font-weight:700">⚠️ '
+                        + alerts.map(a => a.alerta || a.anomalia).join(' · ')
+                        + '</span>';
+                    if (alerts[0].ciclos && alerts[0].ciclos.length) {
+                        alertHtml += '<br><small>Ciclos: ' + alerts[0].ciclos.join(', ') + '</small>';
+                    }
+                }
                 marker.bindPopup(
-                    `<b>#${num}</b><br>` +
-                    `RPU: ${pr.Rpu || ''}<br>` +
-                    `${pr.Nombre || ''}<br>` +
-                    `${pr.Direccion || ''}<br>` +
-                    `<small>${pr.Anomalia || 'Sin anomalía'}</small>`
+                    `<b>#${num}</b><br>RPU: ${pr.Rpu || p.rpu || ''}<br>${pr.Nombre || ''}<br>${pr.Direccion || ''}<br><small>${pr.Anomalia || 'Sin anomalía'}</small>` + alertHtml
                 );
-
                 marker.addTo(g);
                 bounds.push(L.latLng(p.lat, p.lon));
             });
         }
 
-        // Iconos de parking (donde deja el auto)
         if (t.parkings && t.parkings.length) {
             t.parkings.forEach(pk => {
-                L.marker([pk.lat, pk.lon], {
-                    icon: makeParkingIcon(),
-                    zIndexOffset: 500
-                }).bindTooltip('Parking / inicio caminata', {
-                    direction: 'top',
-                    offset: [0, -8]
-                }).addTo(g);
+                L.marker([pk.lat, pk.lon], { icon: makeParkingIcon(), zIndexOffset: 500 })
+                    .bindTooltip('Parking camioneta', { direction: 'top', offset: [0, -8] })
+                    .addTo(g);
             });
         }
 
@@ -1392,15 +948,11 @@ function renderTrips(data) {
     });
 
     try {
-        if (bounds.length) {
-            map.fitBounds(L.latLngBounds(bounds), { padding: [30, 30] });
-        }
-    } catch (e) {}
+        if (bounds.length) map.fitBounds(L.latLngBounds(bounds), { padding: [30, 30] });
+    } catch (e) { }
 
-    // ===== Panel de días con checkboxes =====
     if (daysPanel) {
         daysPanel.innerHTML = '';
-
         trips.forEach((t, di) => {
             const dayNum = di + 1;
             const dayColor = routeColors[di % routeColors.length];
@@ -1408,32 +960,27 @@ function renderTrips(data) {
             const km = (t.distKm || 0).toFixed(1);
             const walk = (t.walkKm2Total || 0).toFixed(2);
             const mins = (t.timeMin || 0).toFixed(1);
+            const src = t.orderSource ? String(t.orderSource) : 'ML + OSRM';
 
             const row = document.createElement('div');
-            row.style.cssText = `
-                display:flex; align-items:flex-start; gap:10px;
-                padding:10px 12px; margin-bottom:8px;
-                border-radius:10px; background:#f8fafc;
-                border-left:4px solid ${dayColor};
-            `;
-
+            row.style.cssText = 'display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid #eee;';
             row.innerHTML = `
-                <input type="checkbox" data-day="${dayNum}" checked
-                    style="margin-top:4px; width:16px; height:16px; cursor:pointer;">
-                <div style="flex:1; font-size:0.92rem; line-height:1.35;">
-                    <div style="font-weight:700; color:#0f172a;">
-                        Día ${dayNum}
-                        <span style="font-weight:500; color:#64748b;"> ${pts} pts</span>
-                    </div>
-                    <div style="color:#334155; margin-top:2px;">
-                        🚗 ${km} km &nbsp;•&nbsp; 🚶 ${walk} km &nbsp;•&nbsp; ⏱️ ${mins} min
-                    </div>
-                    <div style="color:#64748b; font-size:0.82rem; margin-top:2px;">
-                        🧠 Optimizado con OR-Tools
-                    </div>
+            <input type="checkbox" data-day="${dayNum}" checked style="margin-top:4px;width:16px;height:16px;cursor:pointer;">
+            <div style="flex:1;font-size:0.92rem;line-height:1.35;">
+                <div style="font-weight:700;color:#0f172a;">
+                    <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${dayColor};margin-right:6px;"></span>
+                    Día ${dayNum}
+                    <span style="font-weight:500;color:#64748b;"> ${pts} pts</span>
                 </div>
-            `;
-
+                <div style="color:#334155;margin-top:2px;">
+                    🚗 ${km} km &nbsp;•&nbsp; 🚶 ${walk} km &nbsp;•&nbsp; ⏱️ ${mins} min
+                </div>
+                <div style="color:#64748b;font-size:0.82rem;margin-top:2px;">
+                    📖 Lectura ${(t.lecturaMin != null ? t.lecturaMin : t.timeMin).toFixed(0)} min
+                    ${t.trasladoCfeMin != null ? ' · 🏢 CFE ' + t.trasladoCfeMin.toFixed(0) + ' min' : ''}
+                </div>
+                <div style="color:#64748b;font-size:0.82rem;margin-top:2px;">🧠 ${src}</div>
+            </div>`;
             const chk = row.querySelector('input[type="checkbox"]');
             chk.addEventListener('change', (e) => {
                 const layer = tripLayers.get(dayNum);
@@ -1446,33 +993,33 @@ function renderTrips(data) {
                     if (wlayer) map.removeLayer(wlayer);
                 }
             });
-
             daysPanel.appendChild(row);
         });
-    
+    }
 
     if (summaryTrips) {
+        const lec = trips.reduce((s, t) => s + (t.lecturaMin != null ? t.lecturaMin : t.timeMin || 0), 0);
+        const cfe = trips.reduce((s, t) => s + (t.trasladoCfeMin || 0), 0);
         summaryTrips.textContent =
             `Viajes: ${trips.length} | Puntos: ${totalPts} | ` +
             `Vehículo: ${totalKm.toFixed(1)} km | ` +
             `A pie: ${totalWalkKm.toFixed(2)} km (${totalWalkMin.toFixed(1)} min) | ` +
-            `Tiempo total: ${totalMin.toFixed(1)} min (incluye regreso)`;
-    }
+            `Lectura: ${lec.toFixed(0)} min | CFE: ${cfe.toFixed(0)} min | Total: ${totalMin.toFixed(0)} min`;
     }
 
     if (btnTripsCSV) btnTripsCSV.disabled = false;
-    if (btnTripsGJ)  btnTripsGJ.disabled  = false;
+    if (btnTripsGJ) btnTripsGJ.disabled = false;
     if (btnExportPDF) btnExportPDF.disabled = false;
     if (btnStartGPSNavigation) btnStartGPSNavigation.disabled = false;
 }
 
 /* =========================================================
-   14. EXPORT CSV / GEOJSON / PDF
+   12. EXPORT CSV / GEOJSON / PDF
    ========================================================= */
 function exportTrips(data) {
     if (!data || !data.trips || !data.trips.length) {
         btnTripsCSV.disabled = true;
-        btnTripsGJ.disabled  = true;
+        btnTripsGJ.disabled = true;
         return;
     }
 
@@ -1552,213 +1099,417 @@ async function exportRoutePDF(data) {
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF("portrait", "mm", "a4");
 
-    const MARGIN = 15;
-    const COLUMNS = {
-        orden:     { x: MARGIN,       width: 15 },
-        rpu:       { x: MARGIN + 18,  width: 35 },
-        nombre:    { x: MARGIN + 56,  width: 50 },
-        direccion: { x: MARGIN + 109, width: 55 },
-        caminata:  { x: MARGIN + 168, width: 25 }
+    // Columnas fijas (mm) — no se empalman
+    const COL = {
+        orden: 15,
+        rpu: 28,
+        nombre: 58,
+        direccion: 110,
+        caminata: 178
+    };
+    const W = {
+        orden: 12,
+        rpu: 28,
+        nombre: 50,
+        direccion: 62,   // ancho máximo de dirección
+        caminata: 22
     };
 
     let y = 8;
 
+    // Logo
     try {
         const logoImg = await fetch('logo-cfe.png')
-            .then(res => res.blob())
+            .then(r => r.blob())
             .then(blob => new Promise(resolve => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(reader.result);
                 reader.readAsDataURL(blob);
             }));
         doc.addImage(logoImg, 'PNG', 10, y, 48, 14);
-    } catch (e) {
-        console.log("Logo no encontrado");
-    }
+    } catch (e) { }
 
-    const xDer = 190;
-    doc.setTextColor(0, 0, 0);
+    const xDer = 195;
+    doc.setTextColor(0);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(16);
-    doc.text("Comisión Federal de Electricidad", xDer, y + 4, { align: "right" });
-    doc.setFontSize(13);
+    doc.setFontSize(15);
+    doc.text("Comisión Federal de Electricidad", xDer, y + 5, { align: "right" });
+    doc.setFontSize(12);
     doc.text("CFE - CIUDAD VALLES", xDer, y + 12, { align: "right" });
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(11);
-    doc.text("RUTA DE LECTURA DE MEDIDORES", xDer, y + 20, { align: "right" });
-
-    y = 38;
-    doc.setFillColor(240, 240, 240);
-    doc.rect(15, y - 4, 180, 24, "F");
-    doc.setDrawColor(180, 180, 180);
-    doc.rect(15, y - 4, 180, 24, "S");
-
-    doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
-    doc.setTextColor(0);
-    doc.text("Lugar:", 20, y + 2);
-    doc.setFont("helvetica", "normal");
-    doc.text("Oficina CFE", 45, y + 2);
+    doc.text("RUTA DE LECTURA DE MEDIDORES", xDer, y + 18, { align: "right" });
 
-    const fechaStr = new Date().toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const horaStr = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
-    doc.setFont("helvetica", "bold");
-    doc.text(`Fecha: ${fechaStr}   Hora: ${horaStr}`, 190, y + 2, { align: "right" });
+    y = 36;
+    doc.setFillColor(245, 245, 245);
+    doc.rect(15, y - 4, 180, 16, "F");
+    doc.setFontSize(10);
+    doc.setTextColor(40);
+    doc.text(`Fecha: ${new Date().toLocaleDateString('es-MX')}   |   Hora: ${new Date().toLocaleTimeString('es-MX')}`, 18, y + 2);
+    doc.text("Inicio: Oficina CFE (21.981055, -98.998532)", 18, y + 8);
+    y += 20;
 
-    y += 8;
-    doc.setFont("helvetica", "bold");
-    doc.text("Inicio:", 20, y + 2);
-    doc.setFont("helvetica", "normal");
-    doc.text("Oficina CFE (21.981055, -98.998532)", 45, y + 2);
-
-    y += 28;
-
-    data.trips.forEach((trip, dayIndex) => {
+    data.trips.forEach((trip, di) => {
         if (y > 250) {
             doc.addPage();
-            y = 35;
+            y = 20;
         }
 
+        // Título del día
         doc.setFillColor(0, 166, 81);
-        doc.rect(15, y - 6, 180, 10, "F");
+        doc.rect(15, y - 5, 180, 10, "F");
         doc.setTextColor(255);
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(12);
-        doc.text(`RUTA DÍA ${dayIndex + 1} — ${trip.points.length} VISITAS`, 22, y + 1);
+        doc.setFontSize(11);
+        doc.text(`RUTA DÍA ${di + 1}  —  ${trip.points.length} VISITAS`, 20, y + 2);
         y += 14;
 
-        doc.setTextColor(0);
-        doc.setFontSize(9);
+        // Encabezado de tabla
         doc.setFillColor(230, 230, 230);
-        doc.rect(15, y - 4, 180, 8, "F");
+        doc.rect(15, y - 5, 180, 8, "F");
+        doc.setTextColor(0);
         doc.setFont("helvetica", "bold");
-        doc.text("Orden",     COLUMNS.orden.x,     y + 1);
-        doc.text("RPU",       COLUMNS.rpu.x,       y + 1);
-        doc.text("Nombre",    COLUMNS.nombre.x,    y + 1);
-        doc.text("Dirección", COLUMNS.direccion.x, y + 1);
-        doc.text("Caminata",  COLUMNS.caminata.x,  y + 1);
+        doc.setFontSize(9);
+        doc.text("Orden", COL.orden, y);
+        doc.text("RPU", COL.rpu, y);
+        doc.text("Nombre", COL.nombre, y);
+        doc.text("Dirección", COL.direccion, y);
+        doc.text("Caminata", COL.caminata, y);
         y += 8;
 
         trip.points.forEach((p, i) => {
             const pr = p.props || {};
-            const orden = String(i + 1).padStart(2, '0');
+            const orden = String(i + 1).padStart(2, "0");
+            const rpu = String(pr.Rpu || "");
+            const nombre = String(pr.Nombre || "");
+            const direccion = String(pr.Direccion || "");
+            // Distancia real entre este punto y el anterior (solo ida en el cluster)
             const walkM = Math.round((p.walkKmFromPrev || 0) * 1000);
 
-            const nombre    = pr.Nombre || '';
-            const direccion = pr.Direccion || '';
-            const rpu       = String(pr.Rpu || '');
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(8);
 
-            const nombreLines    = doc.splitTextToSize(nombre,    COLUMNS.nombre.width);
-            const direccionLines = doc.splitTextToSize(direccion, COLUMNS.direccion.width);
-            const rpuLines       = doc.splitTextToSize(rpu,       COLUMNS.rpu.width);
+            // ---- Dirección con ajuste de texto (como Excel) ----
+            const dirLines = doc.splitTextToSize(direccion, W.direccion);
+            const nomLines = doc.splitTextToSize(nombre, W.nombre);
+            const linesUsed = Math.max(dirLines.length, nomLines.length, 1);
+            const rowH = Math.max(7, linesUsed * 4.2 + 2);
 
-            const maxLines = Math.max(nombreLines.length, direccionLines.length, rpuLines.length, 1);
-            const rowHeight = maxLines * 4.5 + 2;
-
-            if (y + rowHeight > 275) {
+            // Salto de página si no cabe la fila
+            if (y + rowH > 280) {
                 doc.addPage();
-                y = 35;
+                y = 20;
+                // repetir encabezado
                 doc.setFillColor(230, 230, 230);
-                doc.rect(15, y - 4, 180, 8, "F");
+                doc.rect(15, y - 5, 180, 8, "F");
                 doc.setFont("helvetica", "bold");
-                doc.text("Orden",     COLUMNS.orden.x,     y + 1);
-                doc.text("RPU",       COLUMNS.rpu.x,       y + 1);
-                doc.text("Nombre",    COLUMNS.nombre.x,    y + 1);
-                doc.text("Dirección", COLUMNS.direccion.x, y + 1);
-                doc.text("Caminata",  COLUMNS.caminata.x,  y + 1);
+                doc.setFontSize(9);
+                doc.setTextColor(0);
+                doc.text("Orden", COL.orden, y);
+                doc.text("RPU", COL.rpu, y);
+                doc.text("Nombre", COL.nombre, y);
+                doc.text("Dirección", COL.direccion, y);
+                doc.text("Caminata", COL.caminata, y);
                 y += 8;
+                doc.setFont("helvetica", "normal");
+                doc.setFontSize(8);
             }
 
+            // Fondo alternado
             if (i % 2 === 0) doc.setFillColor(248, 248, 248);
             else doc.setFillColor(255, 255, 255);
-            doc.rect(15, y - 4, 180, rowHeight, "F");
+            doc.rect(15, y - 4, 180, rowH, "F");
 
-            doc.setFont("helvetica", "normal");
-            doc.setFontSize(8.5);
+            const textY = y + 1;
+
             doc.setTextColor(0);
+            doc.text(orden, COL.orden, textY);
+            doc.text(rpu, COL.rpu, textY);
 
-            doc.text(orden, COLUMNS.orden.x, y + 1);
+            // Nombre (puede ser 1–2 líneas)
+            doc.text(nomLines, COL.nombre, textY);
 
-            rpuLines.forEach((line, idx) => {
-                doc.text(line, COLUMNS.rpu.x, y + 1 + idx * 4.5);
-            });
-            nombreLines.forEach((line, idx) => {
-                doc.text(line, COLUMNS.nombre.x, y + 1 + idx * 4.5);
-            });
-            direccionLines.forEach((line, idx) => {
-                doc.text(line, COLUMNS.direccion.x, y + 1 + idx * 4.5);
-            });
+            // Dirección multilínea
+            doc.text(dirLines, COL.direccion, textY);
 
-            // Columna caminata = distancia real casa → casa
+            // Caminata: solo si hay tramo a pie y sin salirse de columna
             if (walkM > 5) {
                 doc.setTextColor(255, 140, 0);
                 doc.setFont("helvetica", "bold");
-                doc.text(`${walkM} m`, COLUMNS.caminata.x, y + 1);
-                doc.setTextColor(0);
+                doc.text(`${walkM} m`, COL.caminata, textY);
                 doc.setFont("helvetica", "normal");
+                doc.setTextColor(0);
             }
 
-            y += rowHeight;
+            y += rowH;
         });
 
-        y += 6;
+        y += 8;
         doc.setFont("helvetica", "bold");
+        doc.setFontSize(10);
         doc.setTextColor(220, 80, 0);
-        doc.text("¡ Regresar a la Oficina CFE al finalizar la ruta !", 20, y);
-        y += 14;
+        doc.text("→ Regresar a la Oficina CFE al finalizar la ruta", 20, y);
+        y += 16;
     });
 
     doc.setFontSize(8);
     doc.setTextColor(120);
-    doc.text("Optimizador de Rutas CFE Valles • Generado automáticamente", 105, 290, { align: "center" });
+    doc.setFont("helvetica", "normal");
+    doc.text("Optimizador de Rutas CFE Valles · Generado automáticamente", 105, 290, { align: "center" });
+
     doc.save(`RUTA_CFE_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
+
+
 /* =========================================================
-   15. GPS NAVIGATION
+   13. GPS NAVIGATION (calles + indicaciones + tarjeta colapsable)
    ========================================================= */
 let currentStep = 0;
 let allSteps = [];
 let watchId = null;
 let navMap = null;
 let carMarker = null;
+let targetMarker = null;
 let routePolyline = null;
+let segmentPolyline = null;
 let isNavigating = false;
 let currentDay = 0;
 let tripData = null;
-let isPaused = false;
+let sheetCollapsed = false;
+
+
+/* ---- Traducir maniobras OSRM a español ---- */
+function osrmManeuverToEs(maneuver, streetName) {
+    const type = (maneuver && maneuver.type) || '';
+    const mod = (maneuver && maneuver.modifier) || '';
+    const street = streetName ? ` en ${streetName}` : '';
+
+    const mods = {
+        left: 'a la izquierda',
+        right: 'a la derecha',
+        'slight left': 'ligeramente a la izquierda',
+        'slight right': 'ligeramente a la derecha',
+        'sharp left': 'cerrada a la izquierda',
+        'sharp right': 'cerrada a la derecha',
+        straight: 'de frente',
+        uturn: 'en U'
+    };
+    const dir = mods[mod] || '';
+
+    switch (type) {
+        case 'depart':
+            return streetName ? `Sal hacia ${streetName}` : 'Inicia el recorrido';
+        case 'arrive':
+            return 'Has llegado al destino';
+        case 'turn':
+            return `Gira ${dir}${street}`;
+        case 'new name':
+            return streetName ? `Continúa por ${streetName}` : 'Continúa de frente';
+        case 'continue':
+            return streetName ? `Sigue por ${streetName}` : 'Continúa de frente';
+        case 'merge':
+            return `Incorpórate ${dir}${street}`;
+        case 'on ramp':
+            return `Toma la rampa ${dir}${street}`;
+        case 'off ramp':
+            return `Sal de la rampa ${dir}${street}`;
+        case 'fork':
+            return `Toma el camino ${dir}${street}`;
+        case 'end of road':
+            return `Al final de la calle, gira ${dir}${street}`;
+        case 'roundabout':
+        case 'rotary':
+            return `En la glorieta, toma la salida ${dir}${street}`;
+        case 'notification':
+            return streetName ? `Continúa por ${streetName}` : 'Continúa';
+        default:
+            if (streetName) return `Continúa por ${streetName}`;
+            return 'Continúa por la ruta';
+    }
+}
+
+/* ---- Pedir a OSRM la ruta por calles + pasos ---- */
+async function fetchOsrmSteps(fromLatLon, toLatLon) {
+    // from/to = [lat, lon]
+    const coords = `${fromLatLon[1]},${fromLatLon[0]};${toLatLon[1]},${toLatLon[0]}`;
+    const url =
+        `${OSRM_URL}/route/v1/driving/${coords}` +
+        `?overview=full&geometries=geojson&steps=true&annotations=false`;
+
+    try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('OSRM HTTP ' + res.status);
+        const j = await res.json();
+        if (j.code !== 'Ok' || !j.routes || !j.routes[0]) throw new Error('OSRM bad');
+
+        const route = j.routes[0];
+        const leg = route.legs && route.legs[0];
+        const steps = [];
+
+        if (leg && leg.steps) {
+            for (const s of leg.steps) {
+                const name = (s.name || '').trim();
+                const text = osrmManeuverToEs(s.maneuver, name);
+                const distM = Math.round(s.distance || 0);
+                steps.push({
+                    text,
+                    distanceM: distM,
+                    name,
+                    location: s.maneuver && s.maneuver.location
+                        ? [s.maneuver.location[1], s.maneuver.location[0]]
+                        : null
+                });
+            }
+        }
+
+        const line = (route.geometry && route.geometry.coordinates)
+            ? route.geometry.coordinates.map(c => [c[1], c[0]])
+            : [fromLatLon, toLatLon];
+
+        return {
+            line,
+            distanceM: Math.round(route.distance || 0),
+            durationMin: Math.round((route.duration || 0) / 60),
+            steps
+        };
+    } catch (e) {
+        console.warn('OSRM steps fallback', e);
+        const d = haversineKm(fromLatLon, toLatLon) * 1000;
+        return {
+            line: [fromLatLon, toLatLon],
+            distanceM: Math.round(d),
+            durationMin: Math.round((d / 1000 / 30) * 60),
+            steps: [{ text: 'Dirígete al siguiente punto', distanceM: Math.round(d), name: '', location: null }]
+        };
+    }
+}
+
+/* ---- Construir pasos de navegación (1 por servicio) ---- */
+function buildStepsFromTrip(trip) {
+    const steps = [];
+    const points = trip.points || [];
+
+    for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const pr = p.props || {};
+        const walkM = Math.round((p.walkKmFromPrev || 0) * 1000);
+        const isWalk = walkM > 5 && walkM < 350;
+
+        steps.push({
+            // texto base (se reemplaza al cargar OSRM)
+            text: isWalk
+                ? `Camina aprox. ${walkM} m al medidor`
+                : `Ve al servicio: ${pr.Direccion || 'punto de lectura'}`,
+            mode: isWalk ? 'walk' : 'drive',
+            targetLat: p.lat,
+            targetLon: p.lon,
+            rpu: String(pr.Rpu || ''),
+            nombre: String(pr.Nombre || ''),
+            direccion: String(pr.Direccion || ''),
+            walkM,
+            // se llenan al pedir OSRM
+            osrmSteps: [],
+            osrmLine: null,
+            osrmDistM: null
+        });
+    }
+
+    steps.push({
+        text: 'Ruta del día terminada. Regresa a la Oficina CFE.',
+        mode: 'drive',
+        targetLat: CFE_START[0],
+        targetLon: CFE_START[1],
+        rpu: 'CFE',
+        nombre: 'Oficina CFE',
+        direccion: 'Oficina CFE Ciudad Valles',
+        walkM: 0,
+        isReturn: true,
+        osrmSteps: [],
+        osrmLine: null,
+        osrmDistM: null
+    });
+
+    return steps;
+}
+
+function toggleNavSheet() {
+    const sheet = document.querySelector('.gmaps-sheet');
+    if (!sheet) return;
+    sheetCollapsed = !sheetCollapsed;
+    sheet.classList.toggle('is-collapsed', sheetCollapsed);
+    // al mostrar de nuevo, invalidar mapa
+    if (!sheetCollapsed && navMap) {
+        setTimeout(() => navMap.invalidateSize(true), 300);
+    }
+}
 
 async function startGPSNavigation(data) {
     if (!data || !data.trips || !data.trips.length) {
-        alert("Primero genera las rutas");
+        alert('Primero genera las rutas');
         return;
     }
 
     tripData = data;
     const navScreen = document.getElementById('navigationScreen');
     if (!navScreen) {
-        alert("No se encuentra el contenedor #navigationScreen");
+        alert('No se encuentra #navigationScreen');
         return;
     }
-    navScreen.style.display = 'flex';
+
+    navScreen.classList.add('is-open');
+    navScreen.style.display = 'block';
     isNavigating = true;
+    sheetCollapsed = false;
+    const sheet = document.querySelector('.gmaps-sheet');
+    if (sheet) sheet.classList.remove('is-collapsed');
+
+    // Handle para colapsar
+    const handle = document.querySelector('.gmaps-handle');
+    if (handle) {
+        handle.onclick = toggleNavSheet;
+        handle.title = 'Mostrar / ocultar panel';
+    }
 
     const daySelect = document.getElementById('navDaySelect');
     if (daySelect) {
         daySelect.innerHTML = '';
         data.trips.forEach((t, idx) => {
-            const option = document.createElement('option');
-            option.value = idx;
-            option.textContent = `Día ${idx + 1} (${t.points.length} visitas)`;
-            daySelect.appendChild(option);
+            const opt = document.createElement('option');
+            opt.value = idx;
+            opt.textContent = `Día ${idx + 1} (${t.points.length} visitas)`;
+            daySelect.appendChild(opt);
         });
-        daySelect.addEventListener('change', (e) => {
-            currentDay = parseInt(e.target.value);
+        daySelect.onchange = () => {
+            currentDay = parseInt(daySelect.value, 10) || 0;
             startDayNavigation(data.trips[currentDay]);
-        });
+        };
+    }
+
+    const btnNext = document.getElementById('btnNextStep');
+    const btnPrev = document.getElementById('btnPrevStep');
+    if (btnNext) {
+        btnNext.onclick = async () => {
+            if (currentStep < allSteps.length - 1) {
+                currentStep++;
+                await updateNavUI(true);
+            } else {
+                stopGPSNavigation();
+            }
+        };
+    }
+    if (btnPrev) {
+        btnPrev.onclick = async () => {
+            if (currentStep > 0) {
+                currentStep--;
+                await updateNavUI(true);
+            }
+        };
     }
 
     currentDay = 0;
-    startDayNavigation(data.trips[currentDay]);
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => startDayNavigation(data.trips[0]));
+    });
 }
 
 function startDayNavigation(trip) {
@@ -1766,197 +1517,235 @@ function startDayNavigation(trip) {
         navigator.geolocation.clearWatch(watchId);
         watchId = null;
     }
-    speechSynthesis.cancel();
-    if (navMap) navMap.remove();
+    if (window.speechSynthesis) speechSynthesis.cancel();
 
-    allSteps = [];
+    if (navMap) {
+        navMap.remove();
+        navMap = null;
+    }
+    carMarker = null;
+    targetMarker = null;
+    routePolyline = null;
+    segmentPolyline = null;
+
+    allSteps = buildStepsFromTrip(trip);
     currentStep = 0;
-    const start = [21.981055, -98.998532];
-    const points = trip.points;
 
-    const coordsStr = `${start[1]},${start[0]};${points.map(p => `${p.lon},${p.lat}`).join(';')};${start[1]},${start[0]}`;
-    const url = `${OSRM_URL}/route/v1/driving/${coordsStr}?overview=full&geometries=geojson&steps=true&annotations=true`;
+    const mapEl = document.getElementById('mapNav');
+    if (!mapEl) {
+        alert('No existe #mapNav en el HTML');
+        return;
+    }
 
-    fetch(url)
-        .then(res => res.json())
-        .then(routeData => {
-            if (routeData.code !== 'Ok' || !routeData.routes[0]) {
-                throw new Error("No se pudo obtener la ruta");
-            }
+    navMap = L.map(mapEl, { zoomControl: false });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+    }).addTo(navMap);
 
-            const leg = routeData.routes[0].legs[0];
-            const steps = leg.steps;
-
-            for (let i = 0; i < steps.length; i++) {
-                const step = steps[i];
-                const maneuver = step.maneuver;
-                const streetName = step.name || 'la calle';
-                let text = "";
-
-                const type = maneuver.type;
-                const modifier = maneuver.modifier ? ` ${maneuver.modifier}` : "";
-                const distance = step.distance ? Math.round(step.distance) : 0;
-                const distText = distance > 0 ? `Avanza ${distance} metros.` : '';
-
-                switch (type) {
-                    case 'depart':     text = `🚗 Inicia en ${streetName}. ${distText}`; break;
-                    case 'turn':       text = `🔄 Gira${modifier} por ${streetName}. ${distText}`; break;
-                    case 'new name':   text = `➡️ Continúa por ${streetName}. ${distText}`; break;
-                    case 'fork':       text = `🔀 Mantente${modifier} en ${streetName}. ${distText}`; break;
-                    case 'merge':      text = `🔀 Incorpórate${modifier} a ${streetName}. ${distText}`; break;
-                    case 'roundabout': text = `🔄 Toma la salida ${maneuver.exit || ''} de la glorieta hacia ${streetName}. ${distText}`; break;
-                    case 'arrive':     text = `🏁 Llegaste al destino final. Regresa a la Oficina CFE.`; break;
-                    default:           text = `➡️ Continúa por ${streetName}. ${distText}`;
-                }
-
-                const stepEnd = step.geometry.coordinates[step.geometry.coordinates.length - 1];
-                const targetLat = stepEnd[1];
-                const targetLon = stepEnd[0];
-
-                let rpuText = '';
-                for (let j = 0; j < points.length; j++) {
-                    const p = points[j];
-                    const dist = haversineKm([p.lat, p.lon], [targetLat, targetLon]) * 1000;
-                    if (dist < 50) {
-                        const pr = p.props || {};
-                        if (pr.Rpu) {
-                            rpuText = ` 📍 Llega al RPU ${pr.Rpu} (${pr.Nombre || ''})`;
-                            break;
-                        }
-                    }
-                }
-
-                if (type !== 'arrive') text += rpuText;
-
-                allSteps.push({
-                    text: text.trim(),
-                    targetLat, targetLon,
-                    distance, street: streetName, type, rpu: rpuText
-                });
-            }
-
-            navMap = L.map('mapNav', { zoomControl: false }).setView(start, 15);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '&copy; OpenStreetMap'
-            }).addTo(navMap);
-
-            const fullRoute = routeData.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
-            routePolyline = L.polyline(fullRoute, { color: '#e74c3c', weight: 5, opacity: 0.7 }).addTo(navMap);
-
-            if (points.length > 0) {
-                const nextPoint = points[0];
-                L.circle([nextPoint.lat, nextPoint.lon], {
-                    radius: 30, color: '#00ff00', fillColor: '#00ff00',
-                    fillOpacity: 0.3, weight: 3, className: 'pulse-circle'
-                }).addTo(navMap);
-            }
-
-            carMarker = L.marker(start, {
-                icon: L.divIcon({
-                    className: '',
-                    html: `<div style="font-size:42px; filter:drop-shadow(0 4px 8px rgba(0,0,0,0.5)); transform:rotate(-15deg);">🚗</div>`,
-                    iconSize: [48, 48], iconAnchor: [24, 24]
-                })
-            }).addTo(navMap);
-
-            if (navigator.geolocation) {
-                if (watchId) navigator.geolocation.clearWatch(watchId);
-                watchId = navigator.geolocation.watchPosition(onLocationUpdate, onLocationError, {
-                    enableHighAccuracy: true, maximumAge: 3000, timeout: 10000
-                });
-            } else {
-                alert("Tu navegador no soporta GPS.");
-            }
-
-            updateNavUI();
-            setTimeout(speakCurrentStep, 800);
+    carMarker = L.marker(CFE_START, {
+        icon: L.divIcon({
+            className: '',
+            html: '<div style="font-size:36px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))">🚗</div>',
+            iconSize: [40, 40],
+            iconAnchor: [20, 20]
         })
-        .catch(err => {
-            console.error("Error obteniendo pasos de OSRM:", err);
-            for (const p of points) {
-                const pr = p.props || {};
-                allSteps.push({
-                    text: `📍 Dirígete a ${pr.Direccion || 'el siguiente punto'} (RPU ${pr.Rpu || ''})`,
-                    targetLat: p.lat, targetLon: p.lon,
-                    distance: 0, street: '', type: 'generic', rpu: ''
-                });
+    }).addTo(navMap);
+
+    const refreshMap = () => {
+        if (!navMap) return;
+        navMap.invalidateSize(true);
+    };
+    setTimeout(refreshMap, 50);
+    setTimeout(refreshMap, 250);
+    setTimeout(refreshMap, 500);
+
+    if (navigator.geolocation) {
+        watchId = navigator.geolocation.watchPosition(
+            onLocationUpdate,
+            onLocationError,
+            { enableHighAccuracy: true, maximumAge: 4000, timeout: 12000 }
+        );
+    }
+
+    updateNavUI(true);
+}
+
+async function loadSegmentRoute(stepIndex) {
+    if (!allSteps.length || stepIndex < 0 || stepIndex >= allSteps.length) return;
+
+    const step = allSteps[stepIndex];
+    let from;
+    if (stepIndex === 0) {
+        from = CFE_START;
+    } else {
+        const prev = allSteps[stepIndex - 1];
+        from = [prev.targetLat, prev.targetLon];
+    }
+    const to = [step.targetLat, step.targetLon];
+
+    // Caminata corta: línea recta (no tiene sentido pedir calles)
+    if (step.mode === 'walk') {
+        step.osrmLine = [from, to];
+        step.osrmDistM = step.walkM || Math.round(haversineKm(from, to) * 1000);
+        step.osrmSteps = [{
+            text: `Camina aproximadamente ${step.osrmDistM} m hasta el medidor`,
+            distanceM: step.osrmDistM
+        }];
+        return;
+    }
+
+    const result = await fetchOsrmSteps(from, to);
+    step.osrmLine = result.line;
+    step.osrmDistM = result.distanceM;
+    step.osrmSteps = result.steps;
+
+    // Texto principal = primera instrucción útil + distancia
+    if (result.steps.length) {
+        const first = result.steps.find(s => s.text && !s.text.includes('Has llegado')) || result.steps[0];
+        const km = result.distanceM >= 1000
+            ? `${(result.distanceM / 1000).toFixed(1)} km`
+            : `${result.distanceM} m`;
+        step.text = `${first.text} (${km})`;
+    }
+}
+
+function drawSegmentLine(step) {
+    if (!navMap) return;
+
+    if (segmentPolyline) {
+        navMap.removeLayer(segmentPolyline);
+        segmentPolyline = null;
+    }
+
+    const line = step.osrmLine && step.osrmLine.length >= 2
+        ? step.osrmLine
+        : [[carMarker ? carMarker.getLatLng().lat : CFE_START[0],
+        carMarker ? carMarker.getLatLng().lng : CFE_START[1]],
+        [step.targetLat, step.targetLon]];
+
+    segmentPolyline = L.polyline(line, {
+        color: step.mode === 'walk' ? '#ff7f00' : '#00a651',
+        weight: 5,
+        opacity: 0.9
+    }).addTo(navMap);
+
+    try {
+        navMap.fitBounds(segmentPolyline.getBounds(), { padding: [60, 60], maxZoom: 17 });
+    } catch (e) { }
+}
+
+async function updateNavUI(speak) {
+    const step = allSteps[currentStep];
+    if (!step) return;
+
+    // Cargar ruta OSRM del tramo actual (calles + indicaciones)
+    if (!step.osrmLine) {
+        const inst = document.getElementById('navInstruction');
+        if (inst) inst.textContent = 'Calculando ruta por calles…';
+        await loadSegmentRoute(currentStep);
+    }
+
+    drawSegmentLine(step);
+
+    const inst = document.getElementById('navInstruction');
+    const rpu = document.getElementById('navRpu');
+    const addr = document.getElementById('navAddress');
+    const modeIcon = document.getElementById('navModeIcon');
+    const distEl = document.getElementById('navDistance');
+    const distTop = document.getElementById('navDistanceTop');
+    const stepCounter = document.getElementById('stepCounter');
+    const totalSteps = document.getElementById('totalSteps');
+    const navCurrent = document.getElementById('navCurrent');
+    const navETA = document.getElementById('navETA');
+
+    // Indicación principal (ya con calles si OSRM respondió)
+    if (inst) {
+        if (step.osrmSteps && step.osrmSteps.length > 1) {
+            // Mostrar 1ª + 2ª instrucción
+            const s0 = step.osrmSteps[0];
+            const s1 = step.osrmSteps[1];
+            let html = s0.text;
+            if (s1 && !s1.text.includes('Has llegado')) {
+                html += ` → ${s1.text}`;
             }
-            allSteps.push({ text: "🏁 Regresa a la Oficina CFE." });
-            // fallback init would go here if needed
-        });
+            inst.textContent = html;
+        } else {
+            inst.textContent = step.text;
+        }
+    }
+
+    if (rpu) rpu.textContent = step.rpu || '—';
+    if (addr) {
+        addr.textContent = step.nombre
+            ? `${step.nombre} · ${step.direccion || ''}`
+            : (step.direccion || '—');
+    }
+
+    if (modeIcon) {
+        modeIcon.textContent = step.mode === 'walk' ? '🚶' : '⬆';
+        modeIcon.classList.toggle('is-walk', step.mode === 'walk');
+    }
+
+    if (stepCounter) stepCounter.textContent = String(currentStep + 1);
+    if (totalSteps) totalSteps.textContent = String(allSteps.length);
+    if (navCurrent) navCurrent.textContent = `Día ${currentDay + 1}`;
+
+    const distM = step.osrmDistM != null ? step.osrmDistM : step.walkM;
+    const distTxt = distM >= 1000 ? `${(distM / 1000).toFixed(1)} km` : `${distM || '—'} m`;
+    if (distEl && !distEl.dataset.live) distEl.textContent = distTxt;
+    if (distTop && !distTop.dataset.live) distTop.textContent = distTxt;
+    if (navETA) navETA.textContent = step.mode === 'walk' ? 'A pie' : 'En ruta';
+
+    if (navMap && step.targetLat != null) {
+        if (targetMarker) navMap.removeLayer(targetMarker);
+        targetMarker = L.circleMarker([step.targetLat, step.targetLon], {
+            radius: 11,
+            color: '#fff',
+            weight: 3,
+            fillColor: step.mode === 'walk' ? '#ff7f00' : '#00a651',
+            fillOpacity: 1
+        }).addTo(navMap);
+    }
+
+    if (speak && window.speechSynthesis) {
+        speechSynthesis.cancel();
+        const say = (step.osrmSteps && step.osrmSteps[0]) ? step.osrmSteps[0].text : step.text;
+        const u = new SpeechSynthesisUtterance(say);
+        u.lang = 'es-MX';
+        u.rate = 0.95;
+        speechSynthesis.speak(u);
+    }
 }
 
 function onLocationUpdate(position) {
+    if (!isNavigating) return;
     const { latitude, longitude } = position.coords;
 
     if (carMarker) carMarker.setLatLng([latitude, longitude]);
-    if (navMap) navMap.setView([latitude, longitude], 17);
 
-    const current = allSteps[currentStep];
-    if (!current || current.targetLat === undefined) return;
+    const step = allSteps[currentStep];
+    if (!step || step.targetLat == null) return;
 
-    const dist = haversineKm([latitude, longitude], [current.targetLat, current.targetLon]) * 1000;
-    document.getElementById('navDistance').textContent = `${dist.toFixed(0)} m`;
+    const distM = haversineKm([latitude, longitude], [step.targetLat, step.targetLon]) * 1000;
+    const distEl = document.getElementById('navDistance');
+    const distTop = document.getElementById('navDistanceTop');
+    const txt = distM >= 1000 ? `${(distM / 1000).toFixed(1)} km` : `${Math.round(distM)} m`;
+    if (distEl) { distEl.textContent = txt; distEl.dataset.live = '1'; }
+    if (distTop) { distTop.textContent = txt; distTop.dataset.live = '1'; }
 
-    if (current.distance > 0 && dist > 0) {
-        const speed = 5;
-        const etaSec = Math.min(dist / speed, 300);
-        document.getElementById('navETA').textContent = `ETA: ${Math.round(etaSec)}s`;
-    } else {
-        document.getElementById('navETA').textContent = 'ETA: --';
+    if (navMap) {
+        navMap.setView([latitude, longitude], Math.max(navMap.getZoom(), 16), { animate: true });
     }
 
-    if (dist < 40 && currentStep < allSteps.length - 1) {
-        speechSynthesis.cancel();
-        const msg = `✅ Llegaste. ${current.text}`;
-        const utterance = new SpeechSynthesisUtterance(msg);
-        utterance.lang = 'es-MX';
-        utterance.rate = 0.9;
-        speechSynthesis.speak(utterance);
-
-        if (currentStep + 1 < allSteps.length) {
-            const nextStep = allSteps[currentStep + 1];
-            if (nextStep) {
-                L.circle([nextStep.targetLat, nextStep.targetLon], {
-                    radius: 30, color: '#00ff00', fillColor: '#00ff00',
-                    fillOpacity: 0.3, weight: 3, className: 'pulse-circle'
-                }).addTo(navMap);
-            }
-        }
-
+    if (distM < 35 && currentStep < allSteps.length - 1) {
         currentStep++;
-        updateNavUI();
-        setTimeout(speakCurrentStep, 2500);
+        updateNavUI(true);
     }
 }
 
 function onLocationError(err) {
-    console.error("Error de GPS:", err);
-    document.getElementById('navInstruction').innerHTML =
-        `<span style="color:red;">❌ Error de GPS: ${err.message}</span>`;
-}
-
-function speakCurrentStep() {
-    if (!isNavigating) return;
-    if (currentStep >= allSteps.length) {
-        stopGPSNavigation();
-        return;
-    }
-    const step = allSteps[currentStep];
-    const utterance = new SpeechSynthesisUtterance(step.text);
-    utterance.lang = 'es-MX';
-    utterance.rate = 0.92;
-    speechSynthesis.speak(utterance);
-}
-
-function updateNavUI() {
-    const step = allSteps[currentStep];
-    if (step) {
-        document.getElementById('navInstruction').innerHTML = `<strong>${step.text}</strong>`;
-        document.getElementById('navCurrent').textContent = `Paso ${currentStep + 1} de ${allSteps.length}`;
-        document.getElementById('stepCounter').textContent = currentStep + 1;
-        document.getElementById('totalSteps').textContent = allSteps.length;
-    }
+    console.warn('GPS:', err);
 }
 
 window.stopGPSNavigation = function () {
@@ -1965,21 +1754,26 @@ window.stopGPSNavigation = function () {
         navigator.geolocation.clearWatch(watchId);
         watchId = null;
     }
-    speechSynthesis.cancel();
+    if (window.speechSynthesis) speechSynthesis.cancel();
     if (navMap) {
         navMap.remove();
         navMap = null;
     }
     carMarker = null;
+    targetMarker = null;
+    routePolyline = null;
+    segmentPolyline = null;
+
     const navScreen = document.getElementById('navigationScreen');
-    if (navScreen) navScreen.style.display = 'none';
-    localStorage.setItem('navProgress', JSON.stringify({
-        day: currentDay, step: currentStep, total: allSteps.length
-    }));
+    if (navScreen) {
+        navScreen.classList.remove('is-open');
+        navScreen.style.display = 'none';
+    }
 };
 
+
 /* =========================================================
-   16. EVENT LISTENERS (seguros)
+   14. EVENT LISTENERS
    ========================================================= */
 if (btnToggleAll) {
     btnToggleAll.addEventListener('click', () => {
@@ -2002,11 +1796,8 @@ if (btnMedGo) {
             map.setView(m.getLatLng(), Math.max(map.getZoom(), 16));
             m.openPopup();
         } else if (matches.length > 1) {
-            const fg = L.featureGroup(matches);
-            try { map.fitBounds(fg.getBounds(), { padding: [20, 20] }); } catch (e) {}
-        } else {
-            applyFilter();
-        }
+            try { map.fitBounds(L.featureGroup(matches).getBounds(), { padding: [20, 20] }); } catch (e) { }
+        } else applyFilter();
     });
 }
 
@@ -2044,11 +1835,8 @@ if (btnClearMap) {
 
 if (btnResetView) {
     btnResetView.addEventListener('click', () => {
-        try {
-            map.fitBounds(markers.getBounds(), { padding: [20, 20] });
-        } catch (e) {
-            map.setView([21.981055, -98.998532], 11);
-        }
+        try { map.fitBounds(markers.getBounds(), { padding: [20, 20] }); }
+        catch (e) { map.setView(CFE_START, 11); }
         setTimeout(() => map.invalidateSize(), 10);
     });
 }
@@ -2061,7 +1849,8 @@ if (btnClearCache) {
             if (k && k.startsWith('osrm_edge_')) keys.push(k);
         }
         keys.forEach(k => localStorage.removeItem(k));
-        alert('Cache OSRM en localStorage limpiada (' + keys.length + ' entradas).');
+        osrmCacheMem.clear();
+        alert('Cache OSRM limpiada (' + keys.length + ' entradas).');
     });
 }
 
@@ -2069,7 +1858,7 @@ if (btnExportPDF) {
     btnExportPDF.addEventListener('click', () => {
         const data = window.lastRouteData;
         if (data) exportRoutePDF(data);
-        else alert("Primero genera las rutas");
+        else alert('Primero genera las rutas');
     });
 }
 
@@ -2083,21 +1872,34 @@ if (btnBuildTrips) {
 
         if (osrmStatus) osrmStatus.textContent = 'conectando al backend...';
         btnBuildTrips.disabled = true;
-        if (typeof clearLiveLayer === 'function') clearLiveLayer();
+        clearLiveLayer();
         progressReset();
 
         try {
-            const response = await fetch('http://localhost:8000/optimize', {
+            const fileName = (fileInput && fileInput.files && fileInput.files[0])
+                ? fileInput.files[0].name
+                : (window.lastFileName || '');
+            const tarea = window.currentTarea || detectTareaFromFileName(fileName) || null;
+
+            const dwellRaw = dwellEl && dwellEl.value !== undefined ? String(dwellEl.value).trim() : '';
+            const dwellVal = dwellRaw === '' ? null : parseFloat(dwellRaw);
+
+            const response = await fetch(`${API_BASE}/optimize`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    start_lat: 21.981055,
-                    start_lon: -98.998532,
+                    start_lat: CFE_START[0],
+                    start_lon: CFE_START[1],
                     nodes: nodes.map(n => ({
-                        id: n.id, lat: n.lat, lon: n.lon, walkKm2: n.walkKm2 || 0
+                        id: n.id,
+                        lat: n.lat,
+                        lon: n.lon,
+                        rpu: n.rpu || null
                     })),
-                    dwell_min: parseFloat(dwellEl && dwellEl.value) || 0.25,
-                    budget_min: 390
+                    dwell_min: dwellVal,
+                    budget_min: 390,
+                    tarea: tarea,
+                    hour: 9
                 })
             });
 
@@ -2111,9 +1913,29 @@ if (btnBuildTrips) {
                 throw new Error('Respuesta inválida del backend');
             }
 
+            window.anomalyAlerts = result.anomaly_alerts || {};
+            if (result.anomaly_alerts_count) {
+                console.log('⚠️ RPU reincidentes:', result.anomaly_alerts_count, window.anomalyAlerts);
+            }
+
+            console.log('ML:', {
+                order_source: result.order_source,
+                budget_source: result.budget_source,
+                suggested_dwell_min: result.suggested_dwell_min,
+                total_trips: result.total_trips
+            });
+
+            // Rellenar dwell sugerido si estaba vacío
+            const suggestedDwell = result.suggested_dwell_min != null
+                ? Number(result.suggested_dwell_min)
+                : null;
+            if (dwellEl && dwellRaw === '' && suggestedDwell != null) {
+                dwellEl.placeholder = `sugerido ${suggestedDwell}`;
+            }
+
             if (osrmStatus) {
                 osrmStatus.textContent =
-                    `Backend OK (${result.execution_time_sec || '?'}s). Dibujando ruta...`;
+                    `✅ ${result.total_trips} días | orden: ${result.order_source || '?'} | budget: ${result.budget_source || '?'}`;
             }
 
             const allTrips = [];
@@ -2121,7 +1943,10 @@ if (btnBuildTrips) {
 
             for (let di = 0; di < result.trips.length; di++) {
                 const tripData = result.trips[di];
-                const orderedNodes = tripData.order.map(idx => nodes[idx]);
+                const orderedNodes = tripData.order.map(idx => {
+                    const n = nodes[idx];
+                    return n ? { ...n, props: n.props || {} } : null;
+                }).filter(Boolean);
 
                 const data = await buildTripsFromOrder(
                     orderedNodes,
@@ -2132,33 +1957,38 @@ if (btnBuildTrips) {
                                 `Dibujando día ${dayIdx + 1}: ${done}/${total} puntos...`;
                         }
                         if (progressText) {
-                            progressText.textContent =
-                                `Día ${dayIdx + 1} — ${done} / ${total}`;
+                            progressText.textContent = `Día ${dayIdx + 1} — ${done} / ${total}`;
                         }
+                    },
+                    {
+                        parking: tripData.parking || null,
+                        dwellMin: suggestedDwell,
+                        backendTimeMin: tripData.total_time_min != null
+                            ? Number(tripData.total_time_min)
+                            : null,
+                        maxWalkKm: MAX_WALK_KM_DEFAULT,
+                        orderSource: result.order_source || 'ML'
                     }
                 );
                 allTrips.push(data.trips[0]);
-                totalPoints += tripData.num_points;
+                totalPoints += tripData.num_points || orderedNodes.length;
             }
 
-            if (typeof clearLiveLayer === 'function') clearLiveLayer();
+            clearLiveLayer();
             const combinedData = { trips: allTrips, unassigned: [] };
             renderTrips(combinedData);
             exportTrips(combinedData);
             window.lastRouteData = combinedData;
 
-            if (btnTripsCSV) btnTripsCSV.disabled = false;
-            if (btnTripsGJ) btnTripsGJ.disabled = false;
-            if (btnExportPDF) btnExportPDF.disabled = false;
-            if (btnStartGPSNavigation) btnStartGPSNavigation.disabled = false;
-
             if (osrmStatus) {
-                osrmStatus.textContent = `✅ ${result.total_trips} días, ${totalPoints} puntos`;
+                const nAl = Object.keys(window.anomalyAlerts || {}).length;
+                osrmStatus.textContent = `✅ ${result.total_trips} días, ${totalPoints} puntos`
+                    + (nAl ? ` | ⚠️ ${nAl} RPU reincidentes` : '');
             }
         } catch (e) {
             alert('Error en la optimización: ' + e.message);
             if (osrmStatus) osrmStatus.textContent = '❌ error';
-            if (typeof clearLiveLayer === 'function') clearLiveLayer();
+            clearLiveLayer();
         } finally {
             btnBuildTrips.disabled = false;
         }
@@ -2169,7 +1999,7 @@ if (btnStartGPSNavigation) {
     btnStartGPSNavigation.addEventListener('click', async () => {
         const data = window.lastRouteData;
         if (!data) {
-            alert("Primero genera las rutas");
+            alert('Primero genera las rutas');
             return;
         }
         startGPSNavigation(data);
@@ -2185,11 +2015,9 @@ document.getElementById('btnPauseNavigation')?.addEventListener('click', functio
         navigator.geolocation.clearWatch(watchId);
         watchId = null;
     }
-    speechSynthesis.cancel();
+    if (window.speechSynthesis) speechSynthesis.cancel();
     const navInst = document.getElementById('navInstruction');
-    if (navInst) {
-        navInst.innerHTML = '⏸️ Navegación pausada. Presiona "Reanudar" para continuar.';
-    }
+    if (navInst) navInst.innerHTML = '⏸️ Navegación pausada.';
 });
 
 document.getElementById('btnResumeNavigation')?.addEventListener('click', function () {
@@ -2198,16 +2026,43 @@ document.getElementById('btnResumeNavigation')?.addEventListener('click', functi
     const btnPause = document.getElementById('btnPauseNavigation');
     if (btnPause) btnPause.style.display = 'block';
     if (navigator.geolocation) {
-        watchId = navigator.geolocation.watchPosition(onLocationUpdate, onLocationError, {
+        watchId = navigator.geolocation.watchPosition(onLocationUpdate, () => {}, {
             enableHighAccuracy: true, maximumAge: 3000, timeout: 10000
         });
     }
-    const step = allSteps[currentStep];
-    if (step) {
-        const navInst = document.getElementById('navInstruction');
-        if (navInst) navInst.innerHTML = `<strong>${step.text}</strong>`;
-        speakCurrentStep();
-    }
+    updateNavUI(true);
 });
 
-console.log('✅ Script CFE Valles cargado');
+if (concurrencyEl) {
+    concurrencyEl.addEventListener('change', () => setConcurrency(concurrencyEl.value));
+}
+
+
+/* =========================================================
+   17. PANEL COLAPSE MOVIL
+   ========================================================= */
+
+// Panel colapsable en móvil
+(function () {
+    const panel = document.getElementById('panel');
+    const btn = document.getElementById('btnTogglePanel');
+    if (!panel || !btn) return;
+
+    // En móvil arranca colapsado para ver más mapa
+    const mq = window.matchMedia('(max-width: 768px)');
+    function applyMobileDefault() {
+        if (mq.matches) panel.classList.add('is-collapsed');
+        else panel.classList.remove('is-collapsed');
+        setTimeout(() => map.invalidateSize(), 200);
+    }
+    applyMobileDefault();
+    mq.addEventListener?.('change', applyMobileDefault);
+
+    btn.addEventListener('click', () => {
+        panel.classList.toggle('is-collapsed');
+        btn.textContent = panel.classList.contains('is-collapsed') ? '☰ Panel' : '✕ Cerrar';
+        setTimeout(() => map.invalidateSize(), 280);
+    });
+})();
+
+console.log('✅ Script CFE Valles (ML) cargado');
