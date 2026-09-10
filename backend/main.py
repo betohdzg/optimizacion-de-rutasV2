@@ -6,6 +6,7 @@
 # - Orden histórico como semilla + 2-opt
 # - Tiempos de tramo con Random Forest
 # - Anomalías reincidentes (RPU en 2+ ciclos)
+# - Multi-start + repair + improve_beyond_history (orden nuevo si el RF lo justifica)
 # ============================================================
 
 from fastapi import FastAPI, HTTPException
@@ -110,15 +111,17 @@ def haversine_m(lat1, lon1, lat2, lon2) -> float:
     return haversine_km(lat1, lon1, lat2, lon2) * 1000.0
 
 
-# ---------- Ordenamiento ----------
+# ---------- Ordenamiento (más allá del historial) ----------
 
-def nn_order(indices: List[int], nodes: List[Node]) -> List[int]:
+def nn_order(indices: List[int], nodes: List[Node], start: Optional[int] = None) -> List[int]:
+    """Nearest-neighbor. Si start=None, arranca en el más al oeste."""
     if not indices:
         return []
     if len(indices) == 1:
         return list(indices)
     remaining = set(indices)
-    start = min(indices, key=lambda i: nodes[i].lon)
+    if start is None or start not in remaining:
+        start = min(indices, key=lambda i: nodes[i].lon)
     order = [start]
     remaining.remove(start)
     cur = start
@@ -137,24 +140,31 @@ def nn_order(indices: List[int], nodes: List[Node]) -> List[int]:
     return order
 
 
-def two_opt(order: List[int], nodes: List[Node], max_iter: int = 80) -> List[int]:
+def two_opt(
+    order: List[int],
+    nodes: List[Node],
+    max_iter: int = 80,
+    sample_limit: Optional[int] = None,
+) -> List[int]:
+    """2-opt por distancia. sample_limit acelera en rutas muy grandes."""
     if len(order) < 4:
         return order
     best = list(order)
     n = len(best)
     improved = True
     it = 0
+    # en rutas enormes no probar todos los pares cada pasada
+    stride = 1
+    if sample_limit and n > sample_limit:
+        stride = max(1, n // sample_limit)
+
     while improved and it < max_iter:
         improved = False
         it += 1
-        for i in range(1, n - 2):
-            for j in range(i + 1, n):
-                if j - i == 1:
-                    continue
+        for i in range(1, n - 2, stride):
+            for j in range(i + 2, n, stride):
                 a, b = best[i - 1], best[i]
-                c, d = best[j - 1], best[j % n] if j < n else best[0]
-                if j >= n:
-                    continue
+                c, d = best[j - 1], best[j]
                 d_before = (
                     haversine_km(nodes[a].lat, nodes[a].lon, nodes[b].lat, nodes[b].lon)
                     + haversine_km(nodes[c].lat, nodes[c].lon, nodes[d].lat, nodes[d].lon)
@@ -166,7 +176,857 @@ def two_opt(order: List[int], nodes: List[Node], max_iter: int = 80) -> List[int
                 if d_after + 1e-9 < d_before:
                     best[i:j] = reversed(best[i:j])
                     improved = True
+                    break
+            if improved:
+                break
     return best
+
+
+def repair_long_jumps(
+    order: List[int],
+    nodes: List[Node],
+    max_jump_m: float = 100.0,
+    window: int = 15,
+    passes: int = 3,
+) -> List[int]:
+    """
+    Suaviza saltos absurdos: si A→B está muy lejos, busca en una ventana
+    local un punto más cercano y reordena (or-opt simple).
+    No rediseña toda la ruta; solo corrige cruces/saltos evidentes.
+    (Versión suave — la de la primera entrega de repair_long_jumps.)
+    """
+    if len(order) < 6:
+        return order
+    best = list(order)
+    n = len(best)
+
+    for _ in range(passes):
+        changed = False
+        for i in range(n - 1):
+            a, b = best[i], best[i + 1]
+            d_ab = haversine_m(
+                nodes[a].lat, nodes[a].lon,
+                nodes[b].lat, nodes[b].lon,
+            )
+            if d_ab <= max_jump_m:
+                continue
+            j_end = min(n, i + 2 + window)
+            best_j = None
+            best_d = d_ab
+            for j in range(i + 2, j_end):
+                d = haversine_m(
+                    nodes[a].lat, nodes[a].lon,
+                    nodes[best[j]].lat, nodes[best[j]].lon,
+                )
+                if d + 5.0 < best_d:
+                    best_d = d
+                    best_j = j
+            if best_j is None:
+                continue
+            node = best.pop(best_j)
+            best.insert(i + 1, node)
+            changed = True
+        if not changed:
+            break
+
+    for i in range(1, n - 2):
+        a, b = best[i - 1], best[i]
+        d_ab = haversine_m(nodes[a].lat, nodes[a].lon, nodes[b].lat, nodes[b].lon)
+        if d_ab < max_jump_m * 1.5:
+            continue
+        for j in range(i + 1, min(n, i + window)):
+            c, d = best[j - 1], best[j]
+            d_before = d_ab + haversine_m(
+                nodes[c].lat, nodes[c].lon, nodes[d].lat, nodes[d].lon,
+            )
+            d_after = (
+                haversine_m(nodes[a].lat, nodes[a].lon, nodes[c].lat, nodes[c].lon)
+                + haversine_m(nodes[b].lat, nodes[b].lon, nodes[d].lat, nodes[d].lon)
+            )
+            if d_after + 8.0 < d_before:
+                best[i:j] = reversed(best[i:j])
+                break
+    return best
+
+
+def relocate_outliers(
+    order: List[int],
+    nodes: List[Node],
+    detour_thr_m: float = 90.0,
+    search_radius_m: float = 120.0,
+    max_relocations: int = 80,
+) -> List[int]:
+    """
+    Si un punto está "fuera de lugar" (llegar a él y salir cuesta un desvío grande),
+    lo saca y lo reinserta en el mejor hueco cerca de puntos vecinos geográficos.
+
+    Corrige casos tipo: ...938 → 939 (lejos arriba) → vuelve abajo...
+    cuando 939 debió visitar cuando el recorrido pasaba por el 5.
+    """
+    if len(order) < 10:
+        return order
+    best = list(order)
+    n = len(best)
+    moved = 0
+
+    def d_idx(i, j):
+        a, b = best[i], best[j]
+        return haversine_m(nodes[a].lat, nodes[a].lon, nodes[b].lat, nodes[b].lon)
+
+    # varias pasadas porque al mover uno cambian los vecinos
+    for _pass in range(3):
+        if moved >= max_relocations:
+            break
+        # índices candidatos: gran desvío
+        candidates = []
+        for i in range(1, n - 1):
+            detour = d_idx(i - 1, i) + d_idx(i, i + 1) - d_idx(i - 1, i + 1)
+            if detour >= detour_thr_m:
+                candidates.append((detour, i))
+        candidates.sort(reverse=True)
+
+        for detour, i in candidates[:40]:
+            if moved >= max_relocations:
+                break
+            if i < 1 or i >= len(best) - 1:
+                continue
+            # recalcular detour actual
+            detour = d_idx(i - 1, i) + d_idx(i, i + 1) - d_idx(i - 1, i + 1)
+            if detour < detour_thr_m:
+                continue
+
+            node = best[i]
+            # quitar temporalmente
+            rest = best[:i] + best[i + 1:]
+            # buscar el punto de rest más cercano a node
+            nearest_k = min(
+                range(len(rest)),
+                key=lambda k: haversine_m(
+                    nodes[node].lat, nodes[node].lon,
+                    nodes[rest[k]].lat, nodes[rest[k]].lon,
+                ),
+            )
+            near_dist = haversine_m(
+                nodes[node].lat, nodes[node].lon,
+                nodes[rest[nearest_k]].lat, nodes[rest[nearest_k]].lon,
+            )
+            if near_dist > search_radius_m * 2.5:
+                continue  # no hay vecindario claro
+
+            # probar insertar junto a nearest_k (antes o después)
+            best_pos = None
+            best_cost = detour  # hay que mejorar el desvío global local
+            for pos in (nearest_k, nearest_k + 1):
+                if pos < 0 or pos > len(rest):
+                    continue
+                cand = rest[:pos] + [node] + rest[pos:]
+                # costo local: aristas nuevas vs no tener el punto aquí
+                # usar path length delta aproximado en vecindario
+                def local_len(seq, center):
+                    lo = max(0, center - 2)
+                    hi = min(len(seq) - 1, center + 2)
+                    s = 0.0
+                    for a, b in zip(range(lo, hi), range(lo + 1, hi + 1)):
+                        s += haversine_m(
+                            nodes[seq[a]].lat, nodes[seq[a]].lon,
+                            nodes[seq[b]].lat, nodes[seq[b]].lon,
+                        )
+                    return s
+
+                # posición en cand
+                ci = pos
+                # comparar longitud total (barato en n~1300? 1300 sum is OK once)
+                # usar solo inserción cost
+                if pos == 0:
+                    ins_cost = haversine_m(
+                        nodes[node].lat, nodes[node].lon,
+                        nodes[rest[0]].lat, nodes[rest[0]].lon,
+                    )
+                elif pos >= len(rest):
+                    ins_cost = haversine_m(
+                        nodes[rest[-1]].lat, nodes[rest[-1]].lon,
+                        nodes[node].lat, nodes[node].lon,
+                    )
+                else:
+                    ins_cost = (
+                        haversine_m(
+                            nodes[rest[pos - 1]].lat, nodes[rest[pos - 1]].lon,
+                            nodes[node].lat, nodes[node].lon,
+                        )
+                        + haversine_m(
+                            nodes[node].lat, nodes[node].lon,
+                            nodes[rest[pos]].lat, nodes[rest[pos]].lon,
+                        )
+                        - haversine_m(
+                            nodes[rest[pos - 1]].lat, nodes[rest[pos - 1]].lon,
+                            nodes[rest[pos]].lat, nodes[rest[pos]].lon,
+                        )
+                    )
+                if ins_cost + 15.0 < detour:
+                    if best_pos is None or ins_cost < best_cost:
+                        best_cost = ins_cost
+                        best_pos = pos
+
+            if best_pos is None:
+                continue
+            # también probar un anillo más amplio de vecinos cercanos
+            # (ya con nearest suele bastar)
+            new_order = rest[:best_pos] + [node] + rest[best_pos:]
+            # verificar que el desvío del punto bajó
+            ni = best_pos
+            if 0 < ni < len(new_order) - 1:
+                new_detour = (
+                    haversine_m(
+                        nodes[new_order[ni - 1]].lat, nodes[new_order[ni - 1]].lon,
+                        nodes[node].lat, nodes[node].lon,
+                    )
+                    + haversine_m(
+                        nodes[node].lat, nodes[node].lon,
+                        nodes[new_order[ni + 1]].lat, nodes[new_order[ni + 1]].lon,
+                    )
+                    - haversine_m(
+                        nodes[new_order[ni - 1]].lat, nodes[new_order[ni - 1]].lon,
+                        nodes[new_order[ni + 1]].lat, nodes[new_order[ni + 1]].lon,
+                    )
+                )
+                if new_detour + 20.0 < detour:
+                    best = new_order
+                    n = len(best)
+                    moved += 1
+
+    if moved:
+        logger.info("🔧 relocate_outliers: %d puntos reubicados", moved)
+    return best
+
+
+def prefer_nearest_ahead(
+    order: List[int],
+    nodes: List[Node],
+    max_jump_m: float = 100.0,
+    look_ahead: int = 40,
+    passes: int = 3,
+) -> List[int]:
+    """
+    Solo corrige SALTOS ABSURDOS (default ≥100 m).
+    No reordena tramos cortos: en fraccionamientos el lecturista hace
+    un lado de la calle y luego el otro; un "siempre el más cercano"
+    a 45–55 m destruye ese patrón y el mapa se ve sin sentido.
+    """
+    if len(order) < 8:
+        return order
+    best = list(order)
+    n = len(best)
+    fixes = 0
+
+    for _ in range(passes):
+        changed = False
+        i = 0
+        while i < n - 1:
+            a = best[i]
+            b = best[i + 1]
+            d_ab = haversine_m(
+                nodes[a].lat, nodes[a].lon,
+                nodes[b].lat, nodes[b].lon,
+            )
+            if d_ab <= max_jump_m:
+                i += 1
+                continue
+
+            j_end = min(n, i + 2 + look_ahead)
+            best_j = None
+            best_d = d_ab
+            for j in range(i + 2, j_end):
+                d = haversine_m(
+                    nodes[a].lat, nodes[a].lon,
+                    nodes[best[j]].lat, nodes[best[j]].lon,
+                )
+                if d + 15.0 < best_d:
+                    best_d = d
+                    best_j = j
+
+            if best_j is not None and best_d * 1.8 < d_ab:
+                node = best.pop(best_j)
+                best.insert(i + 1, node)
+                fixes += 1
+                changed = True
+                n = len(best)
+                continue
+            i += 1
+        if not changed:
+            break
+
+    if fixes:
+        logger.info(
+            "🔧 prefer_nearest_ahead: %d correcciones SOLO saltos largos (umbral %.0f m)",
+            fixes, max_jump_m,
+        )
+    return best
+
+
+
+def fix_geographic_spikes(
+    order: List[int],
+    nodes: List[Node],
+    detour_thr_m: float = 150.0,
+    max_fixes: int = 40,
+) -> List[int]:
+    """
+    Corrige picos tipo 534 (Priscila) → 535 (Consuelo 728, 400m) → 536 (Priscila).
+    Si A→B→C tiene desvío grande, saca B y lo reinserta junto a su vecino
+    geográfico más cercano en el resto de la ruta.
+    """
+    if len(order) < 6:
+        return order
+    best = list(order)
+    fixes = 0
+
+    def dist(i, j):
+        a, b = best[i], best[j]
+        return haversine_m(nodes[a].lat, nodes[a].lon, nodes[b].lat, nodes[b].lon)
+
+    for _ in range(4):
+        if fixes >= max_fixes:
+            break
+        n = len(best)
+        spikes = []
+        for i in range(1, n - 1):
+            detour = dist(i - 1, i) + dist(i, i + 1) - dist(i - 1, i + 1)
+            if detour >= detour_thr_m:
+                spikes.append((detour, i))
+        if not spikes:
+            break
+        spikes.sort(reverse=True)
+        moved_this_pass = False
+        for detour, i in spikes[:15]:
+            if fixes >= max_fixes:
+                break
+            if i < 1 or i >= len(best) - 1:
+                continue
+            detour = dist(i - 1, i) + dist(i, i + 1) - dist(i - 1, i + 1)
+            if detour < detour_thr_m:
+                continue
+            node = best[i]
+            rest = best[:i] + best[i + 1:]
+            # vecino geográfico más cercano en el resto
+            nearest_k = min(
+                range(len(rest)),
+                key=lambda k: haversine_m(
+                    nodes[node].lat, nodes[node].lon,
+                    nodes[rest[k]].lat, nodes[rest[k]].lon,
+                ),
+            )
+            # probar insertar antes o después del vecino
+            best_pos = None
+            best_extra = float("inf")
+            for pos in (nearest_k, nearest_k + 1):
+                if pos < 0 or pos > len(rest):
+                    continue
+                if pos == 0:
+                    extra = haversine_m(
+                        nodes[node].lat, nodes[node].lon,
+                        nodes[rest[0]].lat, nodes[rest[0]].lon,
+                    )
+                elif pos >= len(rest):
+                    extra = haversine_m(
+                        nodes[rest[-1]].lat, nodes[rest[-1]].lon,
+                        nodes[node].lat, nodes[node].lon,
+                    )
+                else:
+                    extra = (
+                        haversine_m(
+                            nodes[rest[pos - 1]].lat, nodes[rest[pos - 1]].lon,
+                            nodes[node].lat, nodes[node].lon,
+                        )
+                        + haversine_m(
+                            nodes[node].lat, nodes[node].lon,
+                            nodes[rest[pos]].lat, nodes[rest[pos]].lon,
+                        )
+                        - haversine_m(
+                            nodes[rest[pos - 1]].lat, nodes[rest[pos - 1]].lon,
+                            nodes[rest[pos]].lat, nodes[rest[pos]].lon,
+                        )
+                    )
+                if extra < best_extra:
+                    best_extra = extra
+                    best_pos = pos
+            if best_pos is None:
+                continue
+            # solo aceptar si el desvío local nuevo es mucho menor
+            if best_extra + 40.0 >= detour:
+                continue
+            best = rest[:best_pos] + [node] + rest[best_pos:]
+            fixes += 1
+            moved_this_pass = True
+            break  # recalcular spikes
+        if not moved_this_pass:
+            break
+
+    if fixes:
+        logger.info(
+            "🔧 fix_geographic_spikes: %d picos reubicados (umbral desvío %.0f m)",
+            fixes, detour_thr_m,
+        )
+    return best
+
+
+
+def smooth_block_jumps(
+    order: List[int],
+    nodes: List[Node],
+    jump_m: float = 55.0,
+    look_ahead: int = 40,
+    max_fixes: int = 120,
+) -> List[int]:
+    """
+    Arregla brincos absurdo (diagonal por manzana vacía).
+    Varias pasadas + or-opt sobre las aristas más largas.
+    """
+    if len(order) < 8:
+        return order
+
+    def _or_opt_pass(best, min_edge_m, window, max_fixes):
+        fixes = 0
+        n = len(best)
+        # repetir mientras haya mejora
+        for _ in range(5):
+            improved = False
+            # listar aristas largas
+            edges = []
+            for i in range(n - 1):
+                d = haversine_m(
+                    nodes[best[i]].lat, nodes[best[i]].lon,
+                    nodes[best[i + 1]].lat, nodes[best[i + 1]].lon,
+                )
+                if d >= min_edge_m:
+                    edges.append((d, i))
+            edges.sort(reverse=True)
+            for d_ab, i in edges[:80]:
+                if fixes >= max_fixes:
+                    break
+                if i >= len(best) - 1:
+                    continue
+                a = best[i]
+                d_ab = haversine_m(
+                    nodes[a].lat, nodes[a].lon,
+                    nodes[best[i + 1]].lat, nodes[best[i + 1]].lon,
+                )
+                if d_ab < min_edge_m:
+                    continue
+                j_end = min(len(best), i + 2 + window)
+                best_j = None
+                best_delta = 0.0
+                for j in range(i + 2, j_end):
+                    # insertar best[j] entre i e i+1
+                    # costo actual: A-B + ... (simplificado: A-B vs A-J + J-B)
+                    bj = best[j]
+                    d_aj = haversine_m(
+                        nodes[a].lat, nodes[a].lon,
+                        nodes[bj].lat, nodes[bj].lon,
+                    )
+                    d_jb = haversine_m(
+                        nodes[bj].lat, nodes[bj].lon,
+                        nodes[best[i + 1]].lat, nodes[best[i + 1]].lon,
+                    )
+                    # al sacar j de su sitio, se une j-1 con j+1
+                    if j + 1 < len(best):
+                        d_old_left = haversine_m(
+                            nodes[best[j - 1]].lat, nodes[best[j - 1]].lon,
+                            nodes[bj].lat, nodes[bj].lon,
+                        )
+                        d_old_right = haversine_m(
+                            nodes[bj].lat, nodes[bj].lon,
+                            nodes[best[j + 1]].lat, nodes[best[j + 1]].lon,
+                        )
+                        d_new_bridge = haversine_m(
+                            nodes[best[j - 1]].lat, nodes[best[j - 1]].lon,
+                            nodes[best[j + 1]].lat, nodes[best[j + 1]].lon,
+                        )
+                    else:
+                        d_old_left = haversine_m(
+                            nodes[best[j - 1]].lat, nodes[best[j - 1]].lon,
+                            nodes[bj].lat, nodes[bj].lon,
+                        )
+                        d_old_right = 0.0
+                        d_new_bridge = 0.0
+                    # delta: quitar A-B, poner A-J-B; quitar (j-1)-J-(j+1), poner (j-1)-(j+1)
+                    delta = (d_aj + d_jb - d_ab) + (d_new_bridge - d_old_left - d_old_right)
+                    if delta < best_delta - 8.0:  # mejora clara en metros
+                        best_delta = delta
+                        best_j = j
+                if best_j is not None:
+                    node = best.pop(best_j)
+                    # i puede desplazarse si best_j < i? no, best_j > i+1
+                    if best_j > i + 1:
+                        best.insert(i + 1, node)
+                    else:
+                        best.insert(i + 1, node)
+                    fixes += 1
+                    n = len(best)
+                    improved = True
+                    break
+            if not improved:
+                break
+        return best, fixes
+
+    best = list(order)
+    # Pasada fuerte: aristas >= 55 m
+    best, f1 = _or_opt_pass(best, min_edge_m=55.0, window=45, max_fixes=80)
+    # Pasada media
+    best, f2 = _or_opt_pass(best, min_edge_m=70.0, window=30, max_fixes=40)
+    # 2-opt local por distancia para quitar cruces
+    best = two_opt(best, nodes, max_iter=40 if len(best) < 1000 else 25, sample_limit=100)
+    best, f3 = _or_opt_pass(best, min_edge_m=60.0, window=25, max_fixes=30)
+    total = f1 + f2 + f3
+    if total:
+        logger.info(
+            "🔧 smooth/or-opt: %d movimientos (fuertes=%d medios=%d repaso=%d)",
+            total, f1, f2, f3,
+        )
+    return best
+
+
+
+def serpentine_order(nodes: List[Node], band_m: float = 45.0) -> List[int]:
+    """
+    Barrido tipo lecturista: franjas Norte→Sur; en cada franja alterna
+    Oeste→Este / Este→Oeste (serpentina). Mejor sentido visual en densos.
+    """
+    import math
+    n = len(nodes)
+    if n == 0:
+        return []
+    if n == 1:
+        return [0]
+    lat0 = sum(nodes[i].lat for i in range(n)) / n
+    m_per_deg_lat = 111320.0
+    band_deg = band_m / m_per_deg_lat
+
+    indexed = sorted(range(n), key=lambda i: -nodes[i].lat)
+    bands: List[List[int]] = []
+    cur: List[int] = []
+    cur_lat = None
+    for i in indexed:
+        if cur_lat is None or abs(nodes[i].lat - cur_lat) <= band_deg:
+            cur.append(i)
+            if cur_lat is None:
+                cur_lat = nodes[i].lat
+            else:
+                cur_lat = (cur_lat * (len(cur) - 1) + nodes[i].lat) / len(cur)
+        else:
+            bands.append(cur)
+            cur = [i]
+            cur_lat = nodes[i].lat
+    if cur:
+        bands.append(cur)
+
+    order: List[int] = []
+    for bi, band in enumerate(bands):
+        band = sorted(band, key=lambda i: nodes[i].lon)
+        if bi % 2 == 1:
+            band.reverse()
+        order.extend(band)
+    return order
+
+
+def improve_beyond_history(
+    order: List[int],
+    nodes: List[Node],
+    dwell: float,
+    ml,
+    hour: int,
+    max_moves: int = 40,
+) -> tuple:
+    """
+    Busca POR QUÉ el recorrido tarda (tramos largos) y prueba acercar
+    el siguiente RPU más cercano en una ventana — sin partir el día.
+
+    Objetivo operativo: bajar de ~402 hacia ≤390 cuando las casas están
+    densas y el historial trae saltos caros.
+    """
+    if len(order) < 8:
+        t0 = segment_time_min(order, nodes, dwell, ml, hour)
+        return list(order), t0, False
+
+    n = len(order)
+    best = list(order)
+
+    def edge_m(i):
+        a, b = best[i], best[i + 1]
+        return haversine_m(nodes[a].lat, nodes[a].lon, nodes[b].lat, nodes[b].lon)
+
+    # Identificar los peores tramos (los que más “cuestan” en distancia)
+    edges = [(edge_m(i), i) for i in range(n - 1)]
+    edges.sort(reverse=True)
+    # trabajar sobre los 40 peores saltos (o menos)
+    worst = [i for _, i in edges[: min(40, max(15, n // 30))]]
+
+    window = 20 if n < 900 else 14
+    changed = False
+
+    for i in worst:
+        if i >= len(best) - 1:
+            continue
+        d0 = edge_m(i)
+        if d0 < 45.0:  # ya es corto (casas pegadas OK)
+            continue
+        # buscar en [i+2, i+window] un punto más cerca de best[i]
+        j_end = min(len(best), i + 2 + window)
+        best_j = None
+        best_d = d0
+        for j in range(i + 2, j_end):
+            d = haversine_m(
+                nodes[best[i]].lat, nodes[best[i]].lon,
+                nodes[best[j]].lat, nodes[best[j]].lon,
+            )
+            if d + 8.0 < best_d:
+                best_d = d
+                best_j = j
+        if best_j is None:
+            continue
+        # traer ese RPU justo después de i
+        node = best.pop(best_j)
+        best.insert(i + 1, node)
+        changed = True
+
+    # 2-opt ligero extra sobre peores zonas
+    import random
+    rng = random.Random(7)
+    for _ in range(30 if n < 900 else 18):
+        i = rng.randint(1, n - 3)
+        j = rng.randint(i + 2, min(n - 1, i + window))
+        a, b = best[i - 1], best[i]
+        c, d = best[j - 1], best[j]
+        db = (
+            haversine_m(nodes[a].lat, nodes[a].lon, nodes[b].lat, nodes[b].lon)
+            + haversine_m(nodes[c].lat, nodes[c].lon, nodes[d].lat, nodes[d].lon)
+        )
+        da = (
+            haversine_m(nodes[a].lat, nodes[a].lon, nodes[c].lat, nodes[c].lon)
+            + haversine_m(nodes[b].lat, nodes[b].lon, nodes[d].lat, nodes[d].lon)
+        )
+        if da + 5.0 < db:
+            best[i:j] = reversed(best[i:j])
+            changed = True
+
+    if not changed:
+        t0 = segment_time_min(order, nodes, dwell, ml, hour)
+        return list(order), t0, False
+
+    t_start = segment_time_min(order, nodes, dwell, ml, hour)
+    t_after = segment_time_min(best, nodes, dwell, ml, hour)
+    # aceptar si baja tiempo O si baja mucho distancia con tiempo casi igual
+    km0 = path_length_km(order, nodes)
+    km1 = path_length_km(best, nodes)
+    if t_after + 0.2 < t_start or (km1 + 0.15 < km0 and t_after <= t_start + 1.5):
+        return best, min(t_after, t_start) if t_after > t_start else t_after, True
+    return list(order), t_start, False
+
+
+def count_long_jumps(order: List[int], nodes: List[Node], thr_m: float = 80.0) -> int:
+    """Cuántos tramos consecutivos superan thr_m (saltos raros)."""
+    if len(order) < 2:
+        return 0
+    c = 0
+    for a, b in zip(order, order[1:]):
+        d = haversine_m(nodes[a].lat, nodes[a].lon, nodes[b].lat, nodes[b].lon)
+        if d > thr_m:
+            c += 1
+    return c
+
+
+def path_length_km(order: List[int], nodes: List[Node]) -> float:
+    """Distancia total del orden (rápida, sin ML)."""
+    if len(order) < 2:
+        return 0.0
+    s = 0.0
+    for a, b in zip(order, order[1:]):
+        s += haversine_km(
+            nodes[a].lat, nodes[a].lon,
+            nodes[b].lat, nodes[b].lon,
+        )
+    return s
+
+
+def two_opt_ml(
+    order: List[int],
+    nodes: List[Node],
+    dwell: float,
+    ml,
+    hour: int,
+    max_iter: int = 8,
+) -> List[int]:
+    """
+    2-opt guiado por ML pero BARATO:
+    - primero mejora por distancia (2-opt normal)
+    - solo prueba un puñado de cruces candidatos con score ML
+    En n grandes casi no se usa (ver optimize).
+    """
+    if len(order) < 4:
+        return order
+    n = len(order)
+    # base: 2-opt distancia ya aplicado afuera
+    best = list(order)
+    if n > 500:
+        return best  # demasiado caro
+
+    best_t = segment_time_min(best, nodes, dwell, ml, hour)
+    # muestrear ~40 pares (i,j) en vez de todos
+    import random
+    rng = random.Random(42)
+    tries = 0
+    max_tries = min(60, max_iter * 8)
+    while tries < max_tries:
+        tries += 1
+        i = rng.randint(1, n - 3)
+        j = rng.randint(i + 2, min(n - 1, i + 40))
+        cand = best[:i] + list(reversed(best[i:j])) + best[j:]
+        # filtro rápido por distancia
+        if path_length_km(cand, nodes) > path_length_km(best, nodes) * 1.02:
+            continue
+        t = segment_time_min(cand, nodes, dwell, ml, hour)
+        if t + 0.2 < best_t:
+            best = cand
+            best_t = t
+    return best
+
+
+def three_opt_light(
+    order: List[int],
+    nodes: List[Node],
+    max_moves: int = 40,
+) -> List[int]:
+    """
+    3-opt ligero: toma un segmento y lo reinserta en otra posición
+    (or-opt estilo) — genera órdenes que no son solo 2-opt del historial.
+    """
+    if len(order) < 6:
+        return order
+    best = list(order)
+    n = len(best)
+    moves = 0
+    # probar segmentos cortos
+    for seg_len in (2, 3, 4):
+        for i in range(0, n - seg_len):
+            if moves >= max_moves:
+                return best
+            seg = best[i:i + seg_len]
+            rest = best[:i] + best[i + seg_len:]
+            # costo actual del hueco
+            def path_len(seq: List[int]) -> float:
+                if len(seq) < 2:
+                    return 0.0
+                s = 0.0
+                for a, b in zip(seq, seq[1:]):
+                    s += haversine_km(
+                        nodes[a].lat, nodes[a].lon,
+                        nodes[b].lat, nodes[b].lon,
+                    )
+                return s
+
+            base = path_len(best)
+            for pos in range(0, len(rest) + 1):
+                if pos == i:
+                    continue
+                cand = rest[:pos] + seg + rest[pos:]
+                if path_len(cand) + 1e-6 < base:
+                    best = cand
+                    base = path_len(cand)
+                    moves += 1
+                    break
+    return best
+
+
+def zone_order(nodes: List[Node], n_zones: Optional[int] = None) -> List[int]:
+    """
+    Parte el día en zonas (K-Means), ordena cada zona con NN+2opt,
+    y conecta zonas de oeste a este. Orden nuevo, no copia de ningún mes.
+    """
+    num = len(nodes)
+    if num == 0:
+        return []
+    if num <= 40:
+        return two_opt(nn_order(list(range(num)), nodes), nodes, max_iter=60)
+
+    if n_zones is None:
+        n_zones = max(4, min(16, (num + 99) // 100))
+    points = np.array([[n.lat, n.lon] for n in nodes])
+    kmeans = KMeans(n_clusters=n_zones, random_state=42, n_init=8)
+    labels = kmeans.fit_predict(points)
+
+    buckets: List[List[int]] = [[] for _ in range(n_zones)]
+    for i, lab in enumerate(labels):
+        buckets[lab].append(i)
+
+    # ordenar zonas por longitud (barrido oeste→este)
+    zone_meta = []
+    for idxs in buckets:
+        if not idxs:
+            continue
+        avg_lon = sum(nodes[i].lon for i in idxs) / len(idxs)
+        avg_lat = sum(nodes[i].lat for i in idxs) / len(idxs)
+        zone_meta.append((avg_lon, avg_lat, idxs))
+    zone_meta.sort(key=lambda x: (x[0], x[1]))
+
+    ordered: List[int] = []
+    for _, _, idxs in zone_meta:
+        local = nn_order(idxs, nodes)
+        local = two_opt(local, nodes, max_iter=20 if num > 500 else 40, sample_limit=60)
+        if ordered and local:
+            last = ordered[-1]
+            best_k = min(
+                range(len(local)),
+                key=lambda k: haversine_km(
+                    nodes[last].lat, nodes[last].lon,
+                    nodes[local[k]].lat, nodes[local[k]].lon,
+                ),
+            )
+            local = local[best_k:] + local[:best_k]
+        ordered.extend(local)
+    return two_opt(ordered, nodes, max_iter=15 if num > 500 else 30, sample_limit=80)
+
+
+def geographic_order(nodes: List[Node]) -> List[int]:
+    """Barrido por clusters (versión estable que daba ~375 min en Praderas)."""
+    num = len(nodes)
+    if num == 0:
+        return []
+    if num <= 30:
+        return two_opt(nn_order(list(range(num)), nodes), nodes, max_iter=60)
+
+    points = np.array([[n.lat, n.lon] for n in nodes])
+    # clusters moderados (no demasiados: evita saltos entre micro-zonas)
+    n_clusters = max(3, min(10, (num + 199) // 200))
+    kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=8)
+    labels = kmeans.fit_predict(points)
+
+    buckets = [[] for _ in range(n_clusters)]
+    for i, lab in enumerate(labels):
+        buckets[lab].append(i)
+
+    cluster_info = []
+    for idxs in buckets:
+        if not idxs:
+            continue
+        avg_lon = sum(nodes[i].lon for i in idxs) / len(idxs)
+        cluster_info.append((avg_lon, idxs))
+    cluster_info.sort(key=lambda x: x[0])
+
+    ordered: List[int] = []
+    for _, idxs in cluster_info:
+        local = nn_order(idxs, nodes)
+        local = two_opt(local, nodes, max_iter=40, sample_limit=80)
+        if ordered and local:
+            last = ordered[-1]
+            best_k = min(
+                range(len(local)),
+                key=lambda k: haversine_km(
+                    nodes[last].lat, nodes[last].lon,
+                    nodes[local[k]].lat, nodes[local[k]].lon,
+                ),
+            )
+            local = local[best_k:] + local[:best_k]
+        ordered.extend(local)
+    return two_opt(ordered, nodes, max_iter=30, sample_limit=100)
 
 
 def order_from_history(nodes: List[Node], historial_rpu: List[str]) -> Optional[List[int]]:
@@ -214,37 +1074,54 @@ def order_from_history(nodes: List[Node], historial_rpu: List[str]) -> Optional[
     return ordered_idx
 
 
-def geographic_order(nodes: List[Node]) -> List[int]:
+def build_multistart_candidates(
+    nodes: List[Node],
+    ml,
+    tarea: Optional[str],
+    current_rpus: Optional[List[str]],
+) -> List[Tuple[str, List[int]]]:
+    """
+    Candidatos estables:
+      - historial (hasta 3)
+      - geographic (clusters moderados, versión que funcionaba)
+    Sin NN en rutas grandes (peor tiempo y más cruces).
+    """
     num = len(nodes)
-    if num == 0:
-        return []
-    if num <= 30:
-        order = nn_order(list(range(num)), nodes)
-        return two_opt(order, nodes)
+    candidates: List[Tuple[str, List[int]]] = []
+    seen_sig = set()
 
-    points = np.array([[n.lat, n.lon] for n in nodes])
-    n_clusters = max(3, min(12, (num + 199) // 200))
-    kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=8)
-    labels = kmeans.fit_predict(points)
+    def add(label: str, order: List[int]):
+        if not order or len(order) < max(4, int(num * 0.35)):
+            return
+        sig = tuple(order[:15] + order[-10:])
+        if sig in seen_sig:
+            return
+        seen_sig.add(sig)
+        candidates.append((label, order))
 
-    buckets = [[] for _ in range(n_clusters)]
-    for i, lab in enumerate(labels):
-        buckets[lab].append(i)
+    if ml is not None and tarea:
+        try:
+            hist_cands = ml.get_order_candidates(str(tarea).strip(), current_rpus=current_rpus)
+            for hc in (hist_cands or [])[:3]:
+                ho = order_from_history(nodes, hc["orden_rpu"])
+                if ho:
+                    add(hc.get("label") or "hist", ho)
+        except Exception as e:
+            logger.warning("get_order_candidates: %s", e)
 
-    cluster_info = []
-    for idxs in buckets:
-        if not idxs:
-            continue
-        avg_lon = sum(nodes[i].lon for i in idxs) / len(idxs)
-        cluster_info.append((avg_lon, idxs))
-    cluster_info.sort(key=lambda x: x[0])
+    add("geographic", geographic_order(nodes))
 
-    ordered = []
-    for _, idxs in cluster_info:
-        local = nn_order(idxs, nodes)
-        local = two_opt(local, nodes, max_iter=40)
-        ordered.extend(local)
-    return ordered
+    # Serpentina: barrido calle a calle (útil en fraccionamientos densos)
+    if num >= 400:
+        add("serpentine", serpentine_order(nodes, band_m=40.0 if num >= 900 else 50.0))
+
+    # zones solo en rutas medianas como alternativa extra
+    if 200 <= num < 900:
+        add("zones", zone_order(nodes, n_zones=max(4, min(8, num // 120))))
+
+    if not candidates:
+        add("geographic", geographic_order(nodes))
+    return candidates
 
 
 # ---------- Tiempos ----------
@@ -626,88 +1503,156 @@ async def optimize_routes(request: OptimizeRequest):
                 "order_source": "none",
             }
 
-        # ----- 1. Orden multi-start -----
-        # Varios órdenes del historial + geográfico → estimar tiempo con RF → el más rápido
+        # ----- 1. Orden multi-start (más allá del historial) -----
         current_rpus = [
             str(n.rpu).strip() for n in nodes if getattr(n, "rpu", None)
         ] or None
 
-        candidates: List[Tuple[str, List[int]]] = []
+        candidates = build_multistart_candidates(
+            nodes, ml, request.tarea, current_rpus,
+        )
 
-        # 1a) órdenes históricos con solape razonable
-        if ml is not None and request.tarea:
-            try:
-                hist_cands = ml.get_order_candidates(
-                    str(request.tarea).strip(),
-                    current_rpus=current_rpus,
-                )
-                for hc in hist_cands:
-                    ho = order_from_history(nodes, hc["orden_rpu"])
-                    if ho and len(ho) >= max(8, int(num_nodes * 0.4)):
-                        candidates.append((hc.get("label") or "hist", ho))
-            except Exception as e:
-                logger.warning("get_order_candidates: %s", e)
-
-        # 1b) siempre un candidato geográfico
-        candidates.append(("geographic", geographic_order(nodes)))
-
-        # 1c) si hay pocos candidatos, NN desde extremos (oeste / este)
-        if len(candidates) < 3 and num_nodes >= 4:
-            idxs = list(range(num_nodes))
-            west = min(idxs, key=lambda i: nodes[i].lon)
-            east = max(idxs, key=lambda i: nodes[i].lon)
-            for label, start in (("nn_west", west), ("nn_east", east)):
-                # NN forzado a empezar en start
-                remaining = set(idxs)
-                remaining.remove(start)
-                order = [start]
-                cur = start
-                while remaining:
-                    best, best_d = None, 1e18
-                    for j in remaining:
-                        d = haversine_km(
-                            nodes[cur].lat, nodes[cur].lon,
-                            nodes[j].lat, nodes[j].lon,
-                        )
-                        if d < best_d:
-                            best_d, best = d, j
-                    order.append(best)
-                    remaining.remove(best)
-                    cur = best
-                candidates.append((label, order))
-
-        # Evaluar: 2-opt + tiempo predicho ML
-        best_order: List[int] = []
-        best_src = "geographic"
-        best_min = float("inf")
+        # Rankear por TIEMPO ML; empate → menos saltos largos (sentido de calle).
+        scored: List[Tuple[str, List[int], float, int]] = []  # label, order, min, jumps
         scored_log = []
 
         for label, raw_order in candidates:
-            polished = two_opt(list(raw_order), nodes, max_iter=50)
+            is_hist = str(label).startswith("hist")
+            if is_hist:
+                # Historial del lecturista: solo tocar saltos MUY largos
+                polished = repair_long_jumps(
+                    list(raw_order), nodes,
+                    max_jump_m=110.0,
+                    window=25,
+                    passes=3,
+                )
+                polished = prefer_nearest_ahead(
+                    polished, nodes,
+                    max_jump_m=110.0,
+                    look_ahead=35,
+                    passes=2,
+                )
+            else:
+                polished = two_opt(
+                    list(raw_order), nodes,
+                    max_iter=30 if num_nodes < 800 else 18,
+                    sample_limit=80,
+                )
+                polished = repair_long_jumps(
+                    polished, nodes,
+                    max_jump_m=90.0,
+                    window=25,
+                    passes=3,
+                )
+                polished = prefer_nearest_ahead(
+                    polished, nodes,
+                    max_jump_m=100.0,
+                    look_ahead=40,
+                    passes=2,
+                )
             tmin = segment_time_min(polished, nodes, dwell, ml, hour)
-            scored_log.append(f"{label}={tmin:.0f}min")
-            if tmin < best_min:
-                best_min = tmin
-                best_order = polished
-                best_src = label
+            jumps = count_long_jumps(polished, nodes, thr_m=80.0)
+            scored.append((label, polished, tmin, jumps))
+            scored_log.append(f"{label}={tmin:.0f}min/j{jumps}")
+            logger.info("   · %s → %.0f min | saltos>80m: %d", label, tmin, jumps)
 
-        ordered = best_order if best_order else geographic_order(nodes)
+        if not scored:
+            ordered = geographic_order(nodes)
+            best_src = "geographic"
+            best_min = segment_time_min(ordered, nodes, dwell, ml, hour)
+        else:
+            # 1) Menos saltos largos  2) Preferir historial si está cerca
+            # 3) Tiempo
+            best_t = min(s[2] for s in scored)
+            pool = [s for s in scored if s[2] <= best_t + 12.0]
+            def rank(s):
+                label, _ord, tmin, jumps = s
+                is_hist = 0 if str(label).startswith("hist") else 1
+                return (jumps, is_hist, tmin)
+            pool.sort(key=rank)
+            best_src, best_order, best_min, best_jumps = pool[0]
+            logger.info(
+                "📌 Elegido %s (%.0f min, %d saltos>80m) entre %d cand (hist+pocos saltos)",
+                best_src, best_min, best_jumps, len(pool),
+            )
+            ordered = best_order
+        # Pulido final: suavizar saltos + eliminar PICOS (534→535 lejos→536)
+        ordered = repair_long_jumps(
+            ordered, nodes,
+            max_jump_m=110.0,
+            window=25,
+            passes=3,
+        )
+        ordered = prefer_nearest_ahead(
+            ordered, nodes,
+            max_jump_m=110.0,
+            look_ahead=35,
+            passes=2,
+        )
+        ordered = fix_geographic_spikes(
+            ordered, nodes,
+            detour_thr_m=150.0,
+            max_fixes=50,
+        )
+        ordered = relocate_outliers(
+            ordered, nodes,
+            detour_thr_m=100.0,
+            search_radius_m=120.0,
+            max_relocations=40,
+        )
+        ordered = fix_geographic_spikes(
+            ordered, nodes,
+            detour_thr_m=120.0,
+            max_fixes=20,
+        )
+        # Saltos de cuadra (70–100 m) sin reordenar toda la ruta
+        ordered = smooth_block_jumps(
+            ordered, nodes,
+            jump_m=75.0,
+            look_ahead=12,
+            max_fixes=40 if num_nodes >= 800 else 25,
+        )
+
+        jumps_final = count_long_jumps(ordered, nodes, thr_m=80.0)
+        jumps_mid = count_long_jumps(ordered, nodes, thr_m=75.0)
+        logger.info(
+            "🔧 Pulido final: saltos>80m=%d | saltos>75m=%d (n=%d)",
+            jumps_final, jumps_mid, num_nodes,
+        )
+
         order_source = f"multistart:{best_src}"
         logger.info(
             "🏁 Multi-start (%d cand) → ganador %s (%.0f min) | %s",
             len(candidates), best_src, best_min, " | ".join(scored_log[:8]),
         )
 
+
         # ----- 2. Empaquetar -----
+        # En Cd. Valles las rutas de lectura se hacen en 1 día (como los Detallados).
+        estim_final = float(best_min) if best_min < 1e17 else segment_time_min(
+            ordered, nodes, dwell, ml, hour
+        )
+        if force_one or (hist_span is not None and hist_span <= 420):
+            force_one = True
+
         day_groups = pack_days(
             ordered, nodes, dwell, max_allowed, ml, hour,
             force_single_day=force_one,
         )
 
-        # Si aún así partió y el historial decía 1 día, fusionar
+        # Siempre un día si el historial / operación local es de un día
         if force_one and len(day_groups) > 1:
             day_groups = [list(ordered)]
-            logger.info("🔒 Fusionado a 1 día (historial span=%.0f ≤ 420)", hist_span or 0)
+            logger.info(
+                "🔒 1 día (Valles): estimado lectura %.0f min | historial span=%.0f",
+                estim_final, hist_span or 0,
+            )
+        if estim_final > 390:
+            logger.warning(
+                "⚠️ Estimado %.0f min > 390 (productividad). Se mantiene 1 día; "
+                "revisar orden / tramos largos.",
+                estim_final,
+            )
 
         log_parts = []
         for d, g in enumerate(day_groups):
@@ -728,6 +1673,13 @@ async def optimize_routes(request: OptimizeRequest):
             parking = find_medoid_parking(day_nodes)
             # Empezar (y cerrar cerca) en el RPU más cercano a la camioneta
             day_order = rotate_order_near_parking(day_order, nodes, parking)
+            # Por si el anclaje al P reintroduce un pico raro
+            day_order = fix_geographic_spikes(
+                day_order, nodes, detour_thr_m=150.0, max_fixes=25,
+            )
+            day_order = smooth_block_jumps(
+                day_order, nodes, jump_m=75.0, look_ahead=12, max_fixes=20,
+            )
             total_time = segment_time_min_with_parking(
                 day_order, nodes, dwell, ml, hour, parking=parking,
             )
@@ -795,7 +1747,10 @@ async def optimize_routes(request: OptimizeRequest):
             "ml_used": ml is not None,
             "order_source": order_source,
             "historical_span_min": hist_span,
-            "forced_single_day": force_one,
+            "forced_single_day": force_one and len(trips) == 1,
+            "estimated_lectura_min": round(estim_final, 1),
+            "productividad_limite_min": 390.0,
+            "productividad_ok": estim_final <= 390.0 + 5.0,  # informativo; ruta sigue en 1 día
             "anomaly_alerts": anomaly_alerts,
             "anomaly_alerts_count": len(anomaly_alerts),
         }

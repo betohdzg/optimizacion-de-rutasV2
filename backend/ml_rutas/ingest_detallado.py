@@ -151,6 +151,16 @@ def summarize_route(df: pd.DataFrame, source: str) -> Dict[str, Any]:
         t0 = first["FechaHora"].iloc[0]
         t1 = first["FechaHora"].iloc[-1]
         span_min = (t1 - t0).total_seconds() / 60.0
+
+        # Span absurdo (noche / error de reloj) → no usar como budget
+        SPAN_MIN_OK, SPAN_MAX_OK = 60.0, 480.0
+        if span_min is not None and (span_min < SPAN_MIN_OK or span_min > SPAN_MAX_OK):
+            print(
+                f"   ⚠️ Span {span_min:.1f} min fuera de rango "
+                f"[{SPAN_MIN_OK:.0f}-{SPAN_MAX_OK:.0f}] → no se usa como budget"
+            )
+            span_min = None
+
         times = first["FechaHora"].tolist()
         for a, b in zip(times, times[1:]):
             dt = (b - a).total_seconds()
@@ -306,6 +316,12 @@ def build_anom_index(dfs: List[pd.DataFrame]) -> Dict[str, Any]:
 
 def merge_resumen(existing: Dict[str, Any], nuevo: Dict[str, Any]) -> Dict[str, Any]:
     """Acumula ciclos por tarea sin perder historial (útil cuando mueven servicios)."""
+    SPAN_MIN_OK, SPAN_MAX_OK = 60.0, 480.0
+
+    def span_ok(c: Dict[str, Any]) -> bool:
+        s = c.get("span_min")
+        return s is not None and SPAN_MIN_OK <= float(s) <= SPAN_MAX_OK
+
     if not existing:
         nuevo = dict(nuevo)
         nuevo["ciclos"] = [{
@@ -319,12 +335,13 @@ def merge_resumen(existing: Dict[str, Any], nuevo: Dict[str, Any]) -> Dict[str, 
             "orden_rpu": nuevo.get("orden_rpu") or [],
             "km_recorridos_aprox": nuevo.get("km_recorridos_aprox"),
         }]
-        nuevo["span_min_mejor_dia"] = nuevo.get("span_min")
+        nuevo["span_min_mejor_dia"] = (
+            nuevo.get("span_min") if span_ok(nuevo) else None
+        )
         nuevo["n_archivos"] = 1
         return nuevo
 
     ciclos = list(existing.get("ciclos") or [])
-    # si el formato viejo no tenía ciclos, reconstruir uno
     if not ciclos:
         ciclos.append({
             "source": existing.get("source"),
@@ -338,7 +355,6 @@ def merge_resumen(existing: Dict[str, Any], nuevo: Dict[str, Any]) -> Dict[str, 
             "km_recorridos_aprox": existing.get("km_recorridos_aprox"),
         })
 
-    # evitar duplicar el mismo archivo fuente
     src = nuevo.get("source")
     if not any(c.get("source") == src for c in ciclos):
         ciclos.append({
@@ -353,22 +369,24 @@ def merge_resumen(existing: Dict[str, Any], nuevo: Dict[str, Any]) -> Dict[str, 
             "km_recorridos_aprox": nuevo.get("km_recorridos_aprox"),
         })
 
-    spans = [c["span_min"] for c in ciclos if c.get("span_min") is not None]
-    segs = [c["seg_mediano_entre_rpu"] for c in ciclos if c.get("seg_mediano_entre_rpu") is not None]
+    spans = [c["span_min"] for c in ciclos if span_ok(c)]
+    segs = [
+        c["seg_mediano_entre_rpu"]
+        for c in ciclos
+        if c.get("seg_mediano_entre_rpu") is not None
+    ]
 
-    # mejor día = menor span
-    best = min(
-        (c for c in ciclos if c.get("span_min") is not None),
-        key=lambda c: c["span_min"],
-        default=ciclos[-1],
-    )
+    valid = [c for c in ciclos if span_ok(c)]
+    best = min(valid, key=lambda c: c["span_min"], default=ciclos[-1])
 
     return {
         **nuevo,
         "source": best.get("source"),
-        "span_min": round(float(np.mean(spans)), 1) if spans else nuevo.get("span_min"),
-        "span_min_mejor_dia": best.get("span_min"),
-        "seg_mediano_entre_rpu": round(float(np.mean(segs)), 1) if segs else nuevo.get("seg_mediano_entre_rpu"),
+        "span_min": round(float(np.mean(spans)), 1) if spans else None,
+        "span_min_mejor_dia": best.get("span_min") if span_ok(best) else None,
+        "seg_mediano_entre_rpu": (
+            round(float(np.mean(segs)), 1) if segs else nuevo.get("seg_mediano_entre_rpu")
+        ),
         "orden_rpu": best.get("orden_rpu") or [],
         "ciclos": ciclos,
         "n_archivos": len(ciclos),
@@ -388,6 +406,11 @@ def ingest_files(files: List[Path]) -> Tuple[Dict[str, Any], pd.DataFrame, Dict[
     all_dfs = []
 
     for path in files:
+        name_l = path.name.lower()
+        if " (1)." in name_l or " (2)." in name_l:
+            print(f"⏭️  Omitido (duplicado de descarga): {path.name}")
+            continue
+
         print(f"📥 Ingestando: {path.name}")
         df = load_detallado(path)
         all_dfs.append(df)
@@ -442,11 +465,13 @@ def main():
         files = [Path(args.file)]
     else:
         folder = Path(args.input)
-        files = sorted(
+        # set() evita duplicar el mismo archivo (*.xlsx y *.XLSX / *.xls)
+        files = sorted(set(
             list(folder.glob("*.xlsx"))
             + list(folder.glob("*.xls"))
             + list(folder.glob("*.XLSX"))
-        )
+            + list(folder.glob("*.XLS"))
+        ), key=lambda p: p.name.lower())
 
     if not files:
         print(f"No hay archivos en {args.input}")
