@@ -11,6 +11,8 @@ echo DRIVE=%DRIVE_ROOT% >> "%LOG%"
 
 if not exist "historial" mkdir historial
 
+xcopy "%DRIVE_ROOT%\valles\*.xlsx"    "historial\" /D /Y >> "%LOG%" 2>&1
+xcopy "%DRIVE_ROOT%\valles\*.xls"     "historial\" /D /Y >> "%LOG%" 2>&1
 xcopy "%DRIVE_ROOT%\urbanas\*.xlsx"   "historial\" /D /Y >> "%LOG%" 2>&1
 xcopy "%DRIVE_ROOT%\rurales\*.xlsx"   "historial\" /D /Y >> "%LOG%" 2>&1
 xcopy "%DRIVE_ROOT%\mensuales\*.xlsx" "historial\" /D /Y >> "%LOG%" 2>&1
@@ -26,6 +28,18 @@ python train_time_model.py >> "%LOG%" 2>&1
 
 echo --- Anomalias --- >> "%LOG%"
 python anomalias_reincidentes.py >> "%LOG%" 2>&1
+
+echo --- Mejor recorrido por ruta --- >> "%LOG%"
+python mejores_recorridos.py >> "%LOG%" 2>&1
+
+echo --- Atajos de los lecturistas --- >> "%LOG%"
+python aprender_atajos.py --input historial >> "%LOG%" 2>&1
+
+echo --- Productividad --- >> "%LOG%"
+python generar_productividad.py --optimizar >> "%LOG%" 2>&1
+
+echo --- Reasignacion --- >> "%LOG%"
+python reasignacion.py >> "%LOG%" 2>&1
 
 echo OK %date% %time% >> "%LOG%"
 echo. >> "%LOG%"

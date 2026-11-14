@@ -1,0 +1,27 @@
+# ===== Datos de CFE: NUNCA a GitHub =====
+backend/ml_rutas/store/
+backend/ml_rutas/store_*/
+backend/ml_rutas/historial/
+backend/ml_rutas/models/
+backend/ml_rutas/models_respaldo/
+frontend/productividad.json
+frontend/reasignacion.json
+*.xls
+*.xlsx
+Ruta_campo_*.json
+
+# ===== Llaves y configuración local =====
+ngrok.yml
+.env
+origen_datos.txt
+
+# ===== Bitácoras y temporales =====
+*_log.txt
+sync_log.txt
+ultimo_entrenamiento.txt
+__pycache__/
+.venv/
+venv/
+*.bak
+backend/ml_rutas/catalogos/
+.tmp.driveupload/

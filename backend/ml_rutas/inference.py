@@ -13,11 +13,11 @@ BASE_DIR = Path(__file__).resolve().parent
 
 # Alias: cuando CFE renombra / parte rutas entre ciclos
 # Clave = tarea que manda el front; valor = otras claves a consultar
+# (Respaldo: ya casi no se usa, porque el historial se busca por los RPU de la ruta.)
+# Según la columna Cuenta, 1303 y 1304 son la misma ruta (13DU07A01134); 1301 es otra (…01135).
 TAREA_ALIASES: Dict[str, List[str]] = {
-    # Praderas del Río
-    "1301": ["1301", "1303", "1304"],
-    "1303": ["1303", "1301", "1304"],
-    "1304": ["1304", "1301", "1303"],
+    "1303": ["1303", "1304"],
+    "1304": ["1304", "1303"],
 }
 
 
@@ -28,7 +28,9 @@ class CFERouteIntelligence:
         self.models = self.base / "models"
         self.resumen: Dict[str, Any] = {}
         self.anomalias: Dict[str, Any] = {}
-        self.model = None
+        self.model = None  # legado / default
+        self.model_urbana = None
+        self.model_disperso = None
         self.feature_columns: List[str] = []
         self._load()
 
@@ -50,18 +52,87 @@ class CFERouteIntelligence:
             with open(rp, "r", encoding="utf-8") as f:
                 self.reincidentes = json.load(f)
 
-        mp = self.models / "time_rf_model.pkl"
+        # Mejor recorrido de cada ruta (mejores_recorridos.py) y atajos de los lecturistas (aprender_atajos.py)
+        self.mejores: Dict[str, Any] = {}
+        self.atajos: Dict[str, Any] = {}
+        for fname, attr in (("mejores_recorridos.json", "mejores"), ("atajos.json", "atajos")):
+            fp_ = self.store / fname
+            if fp_.exists():
+                try:
+                    with open(fp_, "r", encoding="utf-8") as f:
+                        setattr(self, attr, (json.load(f) or {}).get("rutas", {}))
+                except Exception as e:
+                    print(f"⚠️ No se pudo leer {fname}:", e)
+
+        try:
+            import joblib
+        except Exception as e:
+            print("⚠️ joblib no disponible:", e)
+            return
+
         fp = self.models / "time_feature_columns.pkl"
-        if mp.exists() and fp.exists():
+        if fp.exists():
             try:
-                import joblib
-                self.model = joblib.load(mp)
                 self.feature_columns = joblib.load(fp)
             except Exception as e:
-                print("⚠️ No se pudo cargar modelo:", e)
+                print("⚠️ No se pudieron cargar feature columns:", e)
+
+        # Modelos por perfil
+        self.model_urbana = None
+        self.model_disperso = None
+        for name, attr in (
+            ("time_rf_urbana.pkl", "model_urbana"),
+            ("time_rf_disperso.pkl", "model_disperso"),
+        ):
+            p = self.models / name
+            if p.exists():
+                try:
+                    setattr(self, attr, joblib.load(p))
+                except Exception as e:
+                    print(f"⚠️ No se pudo cargar {name}:", e)
+
+        # Legado (compat)
+        mp = self.models / "time_rf_model.pkl"
+        if mp.exists():
+            try:
+                self.model = joblib.load(mp)
+            except Exception as e:
+                print("⚠️ No se pudo cargar modelo legado:", e)
                 self.model = None
+        if self.model is None:
+            self.model = self.model_urbana or self.model_disperso
+
+    def resolve_tipo_ruta(self, tarea: Optional[str] = None, tipo_ruta: Optional[str] = None) -> str:
+        """Devuelve urbana | mensual | rural (default urbana)."""
+        if tipo_ruta:
+            t = str(tipo_ruta).strip().lower()
+            if t in ("urbana", "mensual", "rural", "disperso"):
+                return "mensual" if t == "disperso" else t
+        if tarea:
+            for k in self._candidate_keys(str(tarea)):
+                entry = self.resumen.get(k) or {}
+                tr = str(entry.get("tipo_ruta") or "").strip().lower()
+                if tr in ("urbana", "mensual", "rural"):
+                    return tr
+                # mirar ciclos
+                for c in entry.get("ciclos") or []:
+                    tr = str(c.get("tipo_ruta") or "").strip().lower()
+                    if tr in ("urbana", "mensual", "rural"):
+                        return tr
+        return "urbana"
+
+    def resolve_perfil(self, tarea: Optional[str] = None, tipo_ruta: Optional[str] = None) -> str:
+        tipo = self.resolve_tipo_ruta(tarea, tipo_ruta)
+        return "disperso" if tipo in ("mensual", "rural") else "urbana"
+
+    def _model_for(self, perfil: str):
+        if perfil == "disperso":
+            return self.model_disperso or self.model or self.model_urbana
+        return self.model_urbana or self.model or self.model_disperso
 
     def reload(self) -> None:
+        self._ref_coords = None
+        self._route_sets = None
         self._load()
 
     def _candidate_keys(self, tarea: str) -> List[str]:
@@ -80,7 +151,41 @@ class CFERouteIntelligence:
                 seen.add(ks)
         return out
 
-    def _cycles_for(self, tarea: str) -> List[Dict[str, Any]]:
+    def _cycles_by_rpus(self, current_rpus: Optional[Sequence[str]], min_cov: float = 0.5) -> List[Dict[str, Any]]:
+        """
+        Ciclos de la MISMA RUTA que los RPU actuales, sin depender del número de tarea
+        (la tarea cambia entre meses; la ruta no). Se elige la ruta con más servicios en común.
+        """
+        if not current_rpus:
+            return []
+        cur = {str(r).strip() for r in current_rpus if r}
+        if not cur:
+            return []
+        best_key, best_cov, found = None, 0.0, []
+        if getattr(self, "_route_sets", None) is None:
+            # conjuntos de RPU por ruta (una sola vez; se rehace con reload())
+            self._route_sets = {}
+            for k, entry in self.resumen.items():
+                cyc = entry.get("ciclos") if isinstance(entry.get("ciclos"), list) and entry.get("ciclos") else [entry]
+                self._route_sets[k] = [
+                    {str(x).strip() for x in (c.get("orden_rpu") or [])} for c in cyc
+                ]
+        for k, sets_ in self._route_sets.items():
+            covs = [len(cur & hs) / float(len(cur)) for hs in sets_ if hs]
+            if covs and max(covs) > best_cov:
+                best_key, best_cov = k, max(covs)
+        if best_key is None or best_cov < min_cov:
+            return []
+        entry = self.resumen[best_key]
+        cyc = entry.get("ciclos") if isinstance(entry.get("ciclos"), list) and entry.get("ciclos") else [entry]
+        for c in cyc:
+            found.append({**c, "_key": best_key})
+        return found
+
+    def _cycles_for(self, tarea: str, current_rpus: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+        by_route = self._cycles_by_rpus(current_rpus)
+        if by_route:
+            return by_route
         cycles: List[Dict[str, Any]] = []
         for k in self._candidate_keys(tarea):
             entry = self.resumen.get(k)
@@ -103,7 +208,7 @@ class CFERouteIntelligence:
         Si hay current_rpus, elige el ciclo con mayor solape de RPU.
         Si el solape es muy bajo (<20%), no usa orden histórico (solo budget/dwell).
         """
-        cycles = self._cycles_for(tarea)
+        cycles = self._cycles_for(tarea, current_rpus)
         if not cycles:
             return None
 
@@ -187,7 +292,7 @@ class CFERouteIntelligence:
         Órdenes históricos utilizables para multi-start.
         Solo ciclos con solape razonable respecto a los RPU actuales.
         """
-        cycles = self._cycles_for(tarea)
+        cycles = self._cycles_for(tarea, current_rpus)
         if not cycles:
             return []
 
@@ -220,19 +325,87 @@ class CFERouteIntelligence:
                 continue
             seen_sig.add(sig)
 
+            span_ = c.get("span_min") or c.get("span_min_mejor_dia")
+            work_ = c.get("tiempo_sin_pausas_min")
             out.append({
                 "orden_rpu": orden,
                 "source": c.get("source"),
                 "key": c.get("_key"),
-                "span_min": c.get("span_min") or c.get("span_min_mejor_dia"),
+                "ruta_id": c.get("ruta_id") or c.get("_key"),
+                "tarea": c.get("tarea"),
+                "mes": c.get("mes"),
+                "lecturista": c.get("lecturista"),
+                "span_min": span_,
+                "tiempo_sin_pausas_min": work_,
+                "pausas_n": c.get("pausas_n"),
+                "pausas_min": c.get("pausas_min"),
+                "km": c.get("km_recorridos_aprox"),
+                "n_anomalias": c.get("n_anomalias_unicas"),
                 "coverage": round(coverage, 3),
                 "overlap_rpu": overlap,
                 "label": f"hist:{c.get('source') or c.get('_key')}",
             })
 
-        # preferir mayor coverage, luego menor span histórico
-        out.sort(key=lambda x: (-(x.get("coverage") or 0), x.get("span_min") or 9999))
+        # Primero los ciclos que cubren casi toda la ruta actual; entre ellos, el MÁS RÁPIDO.
+        # "Más rápido" = tiempo de trabajo sin pausas largas (las pausas no dependen del orden);
+        # si el ciclo no trae ese dato, su tiempo total.
+        if out:
+            top_cov = max(x.get("coverage") or 0 for x in out)
+
+            def _speed(x):
+                v = x.get("tiempo_sin_pausas_min") or x.get("span_min")
+                return float(v) if v else 9999.0
+            out.sort(key=lambda x: (0 if (x.get("coverage") or 0) >= 0.9 * top_cov else 1, _speed(x)))
         return out[:max_candidates]
+
+    def mejor_recorrido(self, ruta_id: Optional[str] = None,
+                        current_rpus: Optional[Sequence[str]] = None) -> Optional[Dict[str, Any]]:
+        """Mejor marca guardada de la ruta (por ruta_id o, si no, por los RPU del día)."""
+        if not self.mejores:
+            return None
+        rid = ruta_id if ruta_id in self.mejores else None
+        if rid is None and current_rpus:
+            cyc = self._cycles_by_rpus(current_rpus)
+            if cyc:
+                rid = cyc[0].get("_key")
+        if rid is None or rid not in self.mejores:
+            return None
+        return {"ruta_id": rid, **self.mejores[rid]}
+
+    def atajos_para(self, current_rpus: Optional[Sequence[str]]) -> List[Dict[str, Any]]:
+        """Atajos aprendidos cuyos dos servicios están en la ruta de hoy: [{rpu_a, rpu_b, calle_a, ...}]."""
+        if not self.atajos or not current_rpus:
+            return []
+        cur = {str(r).strip() for r in current_rpus if r}
+        out = []
+        for rid, lst in self.atajos.items():
+            for a in lst:
+                for cr in a.get("cruces") or []:
+                    if cr.get("rpu_a") in cur and cr.get("rpu_b") in cur:
+                        out.append({**{k: v for k, v in a.items() if k != "cruces"},
+                                    "ruta_id": rid, "rpu_a": cr["rpu_a"], "rpu_b": cr["rpu_b"]})
+        return out
+
+    def reference_coords(self) -> Dict[str, Any]:
+        """Coordenada típica (mediana) de cada RPU según los Detallados ingeridos con GPS bueno."""
+        if getattr(self, "_ref_coords", None) is not None:
+            return self._ref_coords
+        self._ref_coords = {}
+        try:
+            import pandas as pd
+            p = self.store / "tramos_features.csv"
+            if p.exists():
+                t = pd.read_csv(p, usecols=["rpu_to", "lat", "lon"]).dropna()
+                g = t.groupby(t["rpu_to"].astype(str))[["lat", "lon"]].median()
+                self._ref_coords = {k: (float(r.lat), float(r.lon)) for k, r in g.iterrows()}
+        except Exception as e:
+            print("⚠️ coordenadas de referencia:", e)
+        return self._ref_coords
+
+    def route_history(self, tarea: Optional[str], current_rpus: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+        """Todos los ciclos de la ruta (para comparar meses en el panel), del más viejo al más nuevo."""
+        cands = self.get_order_candidates(str(tarea or ""), current_rpus=current_rpus, max_candidates=50)
+        return sorted(cands, key=lambda x: str(x.get("mes") or x.get("source") or ""))
 
     def list_routes(self) -> List[Dict[str, Any]]:
         out = []
@@ -299,10 +472,14 @@ class CFERouteIntelligence:
         is_manual: int = 0,
         density_50m: int = 5,
         density_100m: int = 12,
+        tipo_ruta: Optional[str] = None,
+        tarea: Optional[str] = None,
     ) -> float:
         dist_m = float(max(0.0, dist_m))
+        perfil = self.resolve_perfil(tarea=tarea, tipo_ruta=tipo_ruta)
+        model = self._model_for(perfil)
 
-        if self.model is not None and self.feature_columns:
+        if model is not None and self.feature_columns:
             import pandas as pd
             import math
 
@@ -321,8 +498,10 @@ class CFERouteIntelligence:
                 [[row.get(c, 0) for c in self.feature_columns]],
                 columns=self.feature_columns,
             )
-            pred = float(self.model.predict(X)[0])
-            return max(4.0, min(pred, 600.0))
+            pred = float(model.predict(X)[0])
+            # en disperso permitir tramos más largos (vehículo)
+            cap = 900.0 if perfil == "disperso" else 600.0
+            return max(4.0, min(pred, cap))
 
         if dist_m <= 15:
             base = 11.0

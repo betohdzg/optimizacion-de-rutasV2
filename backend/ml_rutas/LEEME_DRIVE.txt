@@ -1,0 +1,24 @@
+# Detallados desde Google Drive (sin copiar)
+
+## Ruta
+G:\Mi unidad\CFE_Valles_Detallados\
+  urbanas\
+  rurales\
+  mensuales\
+
+## Qué hace el proyecto
+- **ingest_detallado.py** → lee Excel del Drive → escribe `store/`
+- **anomalias_reincidentes.py** → lee Excel del Drive → `store/anomalias_*.json`
+- **train_time_model.py** → lee `store/tramos_features.csv` → `models/`
+- **main.py / inference.py** → solo usan `store/` + `models/` (ya no necesitan la carpeta historial)
+
+## Entrenar
+Doble clic o:
+  entrenar_desde_drive.bat
+
+## Opcional
+  python ingest_detallado.py --local     (usa historial\ si existe)
+  python anomalias_reincidentes.py --local
+
+## Puedes vaciar historial\
+Sí, si todo está en Drive. No borres store\ ni models\.

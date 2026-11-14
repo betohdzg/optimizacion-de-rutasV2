@@ -26,11 +26,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
-BASE_DIR = Path(__file__).resolve().parent
-HISTORIAL_DIR = BASE_DIR / "historial"
-STORE_DIR = BASE_DIR / "store"
+from paths_config import (
+    BASE_DIR,
+    STORE_DIR,
+    HISTORIAL_DIR,
+    DRIVE_DETALLADOS,
+    resolve_detallados_root,
+    collect_detallado_files,
+)
 STORE_DIR.mkdir(parents=True, exist_ok=True)
-HISTORIAL_DIR.mkdir(parents=True, exist_ok=True)
 
 # Anomalías "vacías" (no cuentan como incidente)
 EMPTY_ANOM = {"", "-", "—", "N/A", "NA", "SIN ANOMALIA", "NINGUNA", "NONE", "NULL"}
@@ -72,8 +76,29 @@ def detect_ciclo_from_name(name: str) -> str:
     return "unknown"
 
 
+def _read_excel_any(path: Path, **kwargs):
+    """Lee .xlsx (openpyxl) o .xls binario (xlrd)."""
+    last = None
+    engines = []
+    suffix = path.suffix.lower()
+    if suffix == ".xls":
+        engines = ["xlrd", "openpyxl", None]
+    else:
+        engines = ["openpyxl", "xlrd", None]
+    for eng in engines:
+        try:
+            kw = dict(kwargs)
+            if eng is not None:
+                kw["engine"] = eng
+            return pd.read_excel(path, **kw)
+        except Exception as e:
+            last = e
+            continue
+    raise last if last else ValueError(f"No se pudo leer {path.name}")
+
+
 def find_header_row(path: Path) -> int:
-    raw = pd.read_excel(path, header=None, nrows=20, engine="openpyxl")
+    raw = _read_excel_any(path, header=None, nrows=20)
     keys = ("RPU", "ANOMALIA", "LATITUD", "LONGITUD", "FECHA")
     for i in range(len(raw)):
         row = " ".join(str(x).upper() for x in raw.iloc[i].tolist())
@@ -103,7 +128,7 @@ def col_map(columns) -> Dict[str, Optional[str]]:
 def extract_from_file(path: Path) -> List[Dict[str, Any]]:
     """Lista de {rpu, anomalia, tarea, ciclo, source, fecha} con anomalía no vacía."""
     hdr = find_header_row(path)
-    df = pd.read_excel(path, header=hdr, engine="openpyxl")
+    df = _read_excel_any(path, header=hdr)
     df.columns = [str(c).strip() for c in df.columns]
     cm = col_map(df.columns)
     if not cm["RPU"]:
@@ -230,29 +255,32 @@ def lookup_many(index: Dict[str, Any], rpus: List[str]) -> Dict[str, List[Dict[s
 
 def main():
     parser = argparse.ArgumentParser(description="Construir alertas de anomalías reincidentes")
-    parser.add_argument("--input", type=str, default=str(HISTORIAL_DIR))
+    parser.add_argument("--input", type=str, default=None, help="Carpeta Detallados (default: Drive)")
     parser.add_argument("--file", type=str, default=None)
+    parser.add_argument("--local", action="store_true", help="Usar historial/ local")
     args = parser.parse_args()
 
     files: List[Path] = []
     if args.file:
         files = [Path(args.file)]
     else:
-        folder = Path(args.input)
-        files = sorted(set(
-            list(folder.glob("*.xlsx"))
-            + list(folder.glob("*.xls"))
-            + list(folder.glob("*.XLSX"))
-        ))
+        root = resolve_detallados_root(explicit=args.input, force_local=bool(args.local))
+        print(f"📂 Leyendo Detallados desde: {root}")
+        files = collect_detallado_files(root)
 
     if not files:
-        print(f"No hay archivos en {args.input}")
+        print("No hay archivos Detallado.")
+        print(f"  Drive esperado: {DRIVE_DETALLADOS}")
         return
 
     all_rows: List[Dict[str, Any]] = []
     for f in files:
         print(f"📥 {f.name}")
-        rows = extract_from_file(f)
+        try:
+            rows = extract_from_file(f)
+        except Exception as e:
+            print(f"  ⚠️ Omitido {f.name}: {e}")
+            continue
         print(f"   anomalías no vacías: {len(rows)}")
         all_rows.extend(rows)
 

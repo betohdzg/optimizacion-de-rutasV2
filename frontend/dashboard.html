@@ -1,0 +1,1280 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Productividad de rutas · CFE</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --bg: #f4f7f6; --card: #ffffff; --card2: #f7faf9; --border: #dbe7e3; --line: #edf2f0;
+    --text: #0f1f1c; --muted: #5f7471; --cfe: #1F5B51; --cfe-2: #2c7a6d; --cfe-soft: #e8f3f0;
+    --urbana: #2563eb; --media: #d97706; --rural: #059669; --pausa: #c2410c; --parada: #f0a37f;
+    --good: #059669; --bad: #dc2626; --warn: #b45309;
+    --shadow: 0 1px 2px rgba(15, 31, 28, .05), 0 4px 14px rgba(15, 31, 28, .05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1513; --card: #142120; --card2: #182826; --border: #263b37; --line: #1d2e2b;
+      --text: #e6f0ee; --muted: #93aaa5; --cfe: #5fb3a3; --cfe-2: #7cc6b7; --cfe-soft: #16302b;
+      --urbana: #60a5fa; --media: #fbbf24; --rural: #34d399; --pausa: #f97316; --parada: #9a5a3c;
+      --good: #34d399; --bad: #f87171; --warn: #fbbf24;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+    padding: 20px clamp(12px, 3vw, 28px) 40px; font-size: 14px; line-height: 1.45;
+  }
+  a { color: var(--cfe); }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 14px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark { width: 38px; height: 38px; border-radius: 11px; background: var(--cfe); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: .8rem; letter-spacing: .02em; }
+  h1 { font-size: 1.35rem; font-weight: 750; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: .84rem; }
+  .head-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .badge { color: var(--muted); font-size: .76rem; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; border-radius: 10px; padding: 8px 12px;
+    font: inherit; font-weight: 600; font-size: .84rem; cursor: pointer; text-decoration: none;
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+  }
+  .btn:hover { border-color: var(--cfe); }
+  .btn.primary { background: var(--cfe); border-color: var(--cfe); color: #fff; }
+  .btn:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid color-mix(in srgb, var(--cfe) 35%, transparent); outline-offset: 2px; }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end;
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
+    padding: 12px 14px; margin-bottom: 14px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field > span { font-size: .68rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  select, input[type="search"] {
+    background: var(--card2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 9px; padding: 7px 10px; font: inherit; font-size: .86rem; min-width: 0;
+  }
+  input[type="search"] { width: 210px; max-width: 100%; }
+  .seg { display: inline-flex; background: var(--card2); border: 1px solid var(--border); border-radius: 9px; padding: 2px; }
+  .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .82rem; font-weight: 600; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--cfe); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: .84rem; cursor: pointer; padding: 6px 0; user-select: none; }
+  .switch input { accent-color: var(--cfe); width: 16px; height: 16px; }
+  .status { font-size: .78rem; color: var(--muted); margin-left: auto; align-self: center; }
+  .status.err { color: var(--bad); }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 13px 15px; box-shadow: var(--shadow); min-width: 0; }
+  .kpi .label { color: var(--muted); font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+  .kpi .value { font-size: 1.6rem; font-weight: 750; margin-top: 2px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .kpi .value small { font-size: .9rem; font-weight: 600; color: var(--muted); }
+  .kpi .foot { font-size: .76rem; color: var(--muted); margin-top: 2px; }
+  .up { color: var(--good); font-weight: 700; } .down { color: var(--bad); font-weight: 700; }
+
+  .pobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .pob { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--c); border-radius: 12px; padding: 10px 14px; box-shadow: var(--shadow); cursor: pointer; text-align: left; font: inherit; color: inherit; }
+  .pob[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 9%, var(--card)); }
+  .pob .t { font-size: .8rem; font-weight: 700; color: var(--c); }
+  .pob .v { font-size: 1.25rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .pob .m { font-size: .75rem; color: var(--muted); }
+
+  .grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 980px) { .grid { grid-template-columns: minmax(0,1fr); } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); min-width: 0; }
+  .card h3 { font-size: .95rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .card .desc { color: var(--muted); font-size: .78rem; margin: 2px 0 10px; }
+  .chart-wrap { position: relative; height: 340px; }
+  .chart-wrap.sm { height: 260px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .76rem; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .note { font-size: .78rem; color: var(--muted); margin-top: 8px; }
+  .callout { font-size: .82rem; background: var(--cfe-soft); color: var(--text); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
+
+  .table-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
+  th { position: sticky; top: 0; background: var(--card2); text-align: left; padding: 9px 10px; color: var(--muted); font-weight: 700; font-size: .72rem; text-transform: uppercase; letter-spacing: .03em; border-bottom: 1px solid var(--border); white-space: nowrap; z-index: 1; }
+  th.sortable { cursor: pointer; } th.sortable:hover { color: var(--cfe); }
+  th .arr { opacity: .6; margin-left: 3px; }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td.num, th.num { text-align: right; }
+  tbody tr.click { cursor: pointer; } tbody tr.click:hover td { background: var(--cfe-soft); }
+  tr.sel td { background: var(--cfe-soft); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-weight: 650; font-size: .74rem; }
+  .p-urbana { background: color-mix(in srgb, var(--urbana) 14%, transparent); color: var(--urbana); }
+  .p-media { background: color-mix(in srgb, var(--media) 16%, transparent); color: var(--media); }
+  .p-rural { background: color-mix(in srgb, var(--rural) 14%, transparent); color: var(--rural); }
+  .idx { display: inline-block; min-width: 46px; text-align: right; font-weight: 700; }
+  .flag { display: inline-block; font-size: .7rem; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); margin: 1px 2px 1px 0; }
+  .flag.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+
+  .detail-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 10px; }
+  .detail-head h3 { font-size: 1.05rem; }
+  .mini { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .mini div { background: var(--card2); border-radius: 10px; padding: 8px 10px; }
+  .mini b { display: block; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+  .mini span { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
+
+  .ficha { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .fbox { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+  .fbox .ft { font-size: .78rem; font-weight: 700; color: var(--cfe-2); margin-bottom: 4px; }
+  .fbox .ft small { color: var(--muted); font-weight: 600; }
+  .fbox .fv { font-size: 1.25rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .fbox .fv small { font-size: .78rem; color: var(--muted); font-weight: 600; }
+  .fbox .fm { font-size: .78rem; color: var(--muted); line-height: 1.45; }
+  .fbox .flist { margin: 4px 0 4px 16px; font-size: .78rem; }
+  .fbox .flist li { margin: 2px 0; white-space: normal; }
+  .btn[disabled] { opacity: .5; cursor: not-allowed; }
+  .empty { text-align: center; padding: 50px 20px; color: var(--muted); background: var(--card); border: 1px dashed var(--border); border-radius: 14px; }
+  .empty strong { color: var(--text); display: block; margin-bottom: 6px; font-size: 1.02rem; }
+  code { background: var(--card2); padding: 1px 6px; border-radius: 6px; font-size: .82em; }
+  footer { text-align: center; color: var(--muted); font-size: .74rem; margin-top: 20px; }
+
+  @media print {
+    body { background: #fff; padding: 0; }
+    .toolbar, .head-actions, .no-print { display: none !important; }
+    .card, .kpi, .pob { box-shadow: none; break-inside: avoid; }
+    .table-wrap { max-height: none; overflow: visible; }
+    .grid { grid-template-columns: 1fr 1fr; }
+  }
+  .reas-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; }
+  #reasCard td.wrap { white-space: normal; min-width: 120px; }
+  @media (max-width: 980px) { .reas-grid { grid-template-columns: minmax(0, 1fr); } }
+  #reasMap { height: 420px; border-radius: 10px; border: 1px solid var(--line); z-index: 0; }
+  .reas-sum { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .84rem; margin-bottom: 10px; }
+  .reas-sum b { font-variant-numeric: tabular-nums; }
+  .chip { display: inline-block; font-size: .7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+  .arrow { color: var(--muted); padding: 0 3px; }
+  .map-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: .74rem; color: var(--muted); margin-top: 6px; }
+  .map-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">CFE</div>
+    <div>
+      <h1 id="titulo">Productividad de rutas</h1>
+      <div class="sub" id="subtitulo">Productividad = (lecturas tomadas ÷ minutos) × 390</div>
+    </div>
+  </div>
+  <div class="head-actions">
+    <span class="badge" id="badge">Sin datos</span>
+    <button class="btn" id="btnExcel" title="Descargar la tabla de rutas en Excel">⬇ Excel</button>
+    <button class="btn" id="btnPdf" title="Descargar el reporte de productividad en PDF">⬇ PDF</button>
+  </div>
+</header>
+
+<div class="toolbar" role="search">
+  <label class="field"><span>Zona · agencia</span><select id="filtroZona"><option value="">Todas</option></select></label>
+  <label class="field"><span>Población</span>
+    <select id="filtroPob">
+      <option value="">Todas</option>
+      <option value="urbana">Urbana</option>
+      <option value="media urbana">Media urbana</option>
+      <option value="rural">Rural</option>
+    </select>
+  </label>
+  <div class="field"><span>Minutos</span>
+    <div class="seg" role="group" aria-label="Cómo contar los minutos">
+      <button type="button" data-modo="ef" aria-pressed="true" title="Solo tiempo trabajando: sin noches entre días ni pausas largas">Efectivos</button>
+      <button type="button" data-modo="cfe" aria-pressed="false" title="Fórmula CFE: de la primera a la última lectura">CFE (bruto)</button>
+    </div>
+  </div>
+  <label class="switch" title="Jornadas de menos de 60 min efectivos, menos de 30 lecturas o más de 12 h"><input type="checkbox" id="chkExcluir" checked> Excluir registros sospechosos</label>
+  <label class="field"><span>Buscar</span><input type="search" id="buscar" placeholder="Ruta, tarea o grupo…"/></label>
+  <span class="status" id="status"></span>
+  <label class="btn no-print" style="padding:6px 10px;font-size:.78rem" title="Importar un Excel de productividad (formato anterior)">
+    Importar Excel <input type="file" id="file" accept=".xlsx,.xls" hidden/>
+  </label>
+</div>
+
+<div id="contenido">
+  <div class="empty">
+    <strong>Cargando productividad…</strong>
+    Si no aparece, genera el archivo con <code>python generar_productividad.py</code> en <code>backend\ml_rutas</code>
+    y abre esta página desde el botón 📊 Ver Productividad del optimizador.
+  </div>
+</div>
+
+<footer>CFE · División Golfo Centro · Productividad de rutas de lectura</footer>
+
+<script>
+/* =================== Estado =================== */
+let DATA = null;
+let REG = [];               // registros ruta×mes filtrados (zona/pob/búsqueda)
+let charts = {};
+let ZONA_URL = null;
+const ST = { modo: "ef", excluir: true, sort: { k: "indice", dir: -1 }, sel: null };
+
+const AGENCIAS = { DU07A: "Ciudad Valles", DU07B: "Santos", DU07D: "Tamazunchale" };
+const MESES = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
+const POBS = ["urbana", "media urbana", "rural"];
+const POB_CLS = { "urbana": "p-urbana", "media urbana": "p-media", "rural": "p-rural" };
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const POB_COLOR = p => css(p === "urbana" ? "--urbana" : p === "media urbana" ? "--media" : p === "rural" ? "--rural" : "--muted");
+const fmt = (v, d = 0) => (v === null || v === undefined || !isFinite(v)) ? "—" : Number(v).toLocaleString("es-MX", { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (v, d = 0) => (v === null || v === undefined || !isFinite(v)) ? "—" : (v > 0 ? "+" : "") + fmt(v, d) + " %";
+const median = a => { const s = a.filter(isFinite).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const periodoLbl = p => { p = String(p || ""); return p.length >= 6 ? MESES[+p.slice(4, 6) - 1] + " " + p.slice(2, 4) : (p || "?"); };
+const pobPill = p => p ? `<span class="pill ${POB_CLS[p] || ""}">${esc(p)}</span>` : "—";
+const keyOf = t => t.clave || ((t.zona ? t.zona + "-" : "") + (t.ruta || t.tarea));
+
+/* minutos / productividad según el modo */
+const minOf = t => ST.modo === "ef" ? (t.min_efectivos ?? t.minutos) : t.minutos;
+const lect = t => Number(t.l_tomadas) || 0;
+const prodOf = t => { const m = minOf(t); return m > 0 ? lect(t) / m * 390 : 0; };
+/* productividad del conjunto: total de lecturas ÷ total de minutos (no el promedio de cocientes) */
+const ponderada = rows => { let L = 0, M = 0; rows.forEach(t => { const m = minOf(t); if (m > 0) { L += lect(t); M += m; } }); return M > 0 ? L / M * 390 : null; };
+const esValido = t => !ST.excluir || (!t.sospechoso && !(ST.modo === "cfe" && (t.dias || 1) > 1));
+
+/* =================== Carga =================== */
+async function cargarJSON(url = "productividad.json") {
+  const st = $("status"); st.className = "status"; st.textContent = "Cargando…";
+  try {
+    const res = await fetch(url + "?t=" + Date.now());
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    try {
+      const r2 = await fetch("reasignacion.json?t=" + Date.now());
+      window.REAS = r2.ok ? await r2.json() : null;
+    } catch (e) { window.REAS = null; }
+    aplicarDatos(data, "Actualizado " + (data.generado || "").slice(0, 16));
+    st.textContent = data.tareas.length + " registros ruta×mes";
+  } catch (err) {
+    st.className = "status err";
+    st.textContent = "No se pudo cargar " + url;
+    $("contenido").innerHTML = `<div class="empty"><strong>No hay datos de productividad</strong>
+      Corre <code>python generar_productividad.py</code> en <code>backend\\ml_rutas</code> y abre esta página
+      desde el optimizador (no con doble clic al archivo).</div>`;
+    console.warn(err);
+  }
+}
+
+function aplicarDatos(data, etiqueta) {
+  DATA = data;
+  const zonas = (data.zonas && data.zonas.length) ? [...data.zonas] : [...new Set(data.tareas.map(t => t.zona).filter(Boolean))].sort();
+  ZONA_URL = new URLSearchParams(location.search).get("zona");
+  if (ZONA_URL && !zonas.includes(ZONA_URL)) zonas.unshift(ZONA_URL);
+  $("filtroZona").innerHTML = '<option value="">Todas</option>' +
+    zonas.map(z => `<option value="${esc(z)}">${esc(z)}${AGENCIAS[z] ? " · " + AGENCIAS[z] : ""}</option>`).join("");
+  if (ZONA_URL) $("filtroZona").value = ZONA_URL;
+  $("badge").textContent = etiqueta;
+  filtrarYRender();
+}
+
+/* Excel del formato anterior (compatibilidad) */
+function processSheet(aoa) {
+  let h = 0;
+  for (let i = 0; i < Math.min(10, aoa.length); i++) {
+    const row = (aoa[i] || []).map(c => String(c || "").toLowerCase());
+    if (row.some(c => c.includes("tarea")) && row.some(c => c.includes("tomad") || c.includes("prod"))) { h = i; break; }
+  }
+  const headers = (aoa[h] || []).map(x => String(x || "").trim().toLowerCase());
+  const col = (...n) => { for (const x of n) { const i = headers.findIndex(y => y.includes(x)); if (i >= 0) return i; } return -1; };
+  const iT = col("tarea"), iG = col("grupo"), iL = col("l.tomadas", "tomadas"), iM = col("minutos", "tiempo"), iMes = col("mes");
+  const out = [];
+  for (let r = h + 1; r < aoa.length; r++) {
+    const row = aoa[r]; if (!row || !row[iT]) continue;
+    const tarea = String(row[iT]).padStart(4, "0");
+    out.push({ tarea, ruta: tarea, clave: tarea, zona: "", grupo: iG >= 0 ? String(row[iG] || "") : "",
+      mes: iMes >= 0 ? String(row[iMes] || "") : "", periodo: "", l_tomadas: Number(row[iL]) || 0,
+      minutos: Number(row[iM]) || 0, alertas: [], sospechoso: false });
+  }
+  return out;
+}
+$("file").addEventListener("change", async e => {
+  const file = e.target.files?.[0]; if (!file) return;
+  try {
+    const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+    const name = wb.SheetNames.find(n => /productividad|tabla.*mes|2026/i.test(n)) || wb.SheetNames[0];
+    const tareas = processSheet(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: null, raw: true }));
+    aplicarDatos({ generado: new Date().toISOString(), zonas: [], tareas, optimizacion: {} }, "Excel · " + name);
+  } catch (err) { $("status").className = "status err"; $("status").textContent = "✗ " + (err.message || err); }
+});
+
+/* =================== Filtros =================== */
+function filtrarYRender() {
+  if (!DATA) return;
+  const zona = ZONA_URL || $("filtroZona").value || "";
+  const pob = $("filtroPob").value;
+  const q = $("buscar").value.trim().toLowerCase();
+  $("titulo").textContent = "Productividad de rutas" + (zona ? " · " + zona + (AGENCIAS[zona] ? " " + AGENCIAS[zona] : "") : "");
+  $("subtitulo").textContent = ST.modo === "ef"
+    ? "Productividad = (lecturas ÷ minutos efectivos) × 390 · sin noches entre días ni pausas largas"
+    : "Productividad = (lecturas ÷ minutos de la primera a la última lectura) × 390 · fórmula CFE";
+  REG = DATA.tareas.filter(t => {
+    if (zona && String(t.zona || "") !== zona) return false;
+    if (pob && String(t.poblacion || "") !== pob) return false;
+    if (!q) return true;
+    return [t.ruta, t.tarea, t.tarea_mes, t.ciclo, t.grupo, t.clave].some(v => String(v || "").toLowerCase().includes(q));
+  });
+  document.querySelectorAll(".pob[data-p]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.p === pob)));
+  render();
+}
+$("filtroZona").addEventListener("change", () => { ZONA_URL = null; filtrarYRender(); });
+$("filtroPob").addEventListener("change", filtrarYRender);
+$("buscar").addEventListener("input", filtrarYRender);
+$("chkExcluir").addEventListener("change", e => { ST.excluir = e.target.checked; render(); });
+// Si Windows cambia entre modo claro y oscuro, se redibujan las gráficas con los colores correctos
+// (antes se quedaban las líneas oscuras del otro modo).
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render()); } catch (e) {}
+document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+  ST.modo = b.dataset.modo;
+  document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  filtrarYRender();
+}));
+
+/* =================== Agregados por ruta =================== */
+function agregarRutas(rows) {
+  const by = {};
+  rows.forEach(t => { (by[keyOf(t)] = by[keyOf(t)] || []).push(t); });
+  const rutas = Object.entries(by).map(([k, all]) => {
+    all.sort((a, b) => String(a.periodo).localeCompare(String(b.periodo)));
+    const ok = all.filter(esValido);
+    const pobs = {}; all.forEach(t => { if (t.poblacion) pobs[t.poblacion] = (pobs[t.poblacion] || 0) + 1; });
+    const poblacion = Object.keys(pobs).sort((a, b) => pobs[b] - pobs[a])[0] || "";
+    const last = ok[ok.length - 1], prev = ok[ok.length - 2];
+    const pl = last ? prodOf(last) : null, pp = prev ? prodOf(prev) : null;
+    return {
+      key: k, ruta: all[0].ruta || all[0].tarea, zona: all[0].zona, grupo: all[0].grupo, poblacion,
+      dens: median(all.map(t => t.medidores_km2).filter(v => v != null)),
+      all, ok, n: ok.length,
+      prod: ponderada(ok),
+      ultimo: pl, ultimoPer: last ? last.periodo : null, prevPer: prev ? prev.periodo : null,
+      delta: (pl && pp) ? (pl / pp - 1) * 100 : null,
+      minProm: ok.length ? ok.reduce((a, t) => a + (minOf(t) || 0), 0) / ok.length : null,
+      lectProm: ok.length ? ok.reduce((a, t) => a + lect(t), 0) / ok.length : null,
+      nAlertas: all.reduce((a, t) => a + ((t.alertas || []).length ? 1 : 0), 0),
+      pausaProm: ok.length ? ok.reduce((a, t) => a + (Number(t.pausas_min) || 0), 0) / ok.length : null,
+      pausaNProm: ok.length ? ok.reduce((a, t) => a + (Number(t.pausas_n) || 0), 0) / ok.length : null,
+      paradaProm: ok.length ? ok.reduce((a, t) => a + (Number(t.paradas_min) || 0), 0) / ok.length : null,
+      paradaNProm: ok.length ? ok.reduce((a, t) => a + (Number(t.paradas_n) || 0), 0) / ok.length : null,
+      pausaPct: (() => { let P = 0, T = 0; ok.forEach(t => { const p = Number(t.pausas_min) || 0; P += p + (Number(t.paradas_min) || 0); T += (Number(t.min_efectivos) || 0) + p; }); return T > 0 ? P / T * 100 : null; })(),
+    };
+  }).filter(r => r.prod);
+  /* índice = productividad de la ruta ÷ mediana de rutas del MISMO tipo de población × 100 */
+  const medPob = {};
+  POBS.concat([""]).forEach(p => { medPob[p] = median(rutas.filter(r => r.poblacion === p).map(r => r.prod)); });
+  rutas.forEach(r => { const m = medPob[r.poblacion]; r.indice = m ? r.prod / m * 100 : null; });
+  return { rutas, medPob };
+}
+
+/* Spearman entre densidad y productividad */
+function spearman(xs, ys) {
+  const rank = a => { const s = a.map((v, i) => [v, i]).sort((p, q) => p[0] - q[0]); const r = Array(a.length); s.forEach(([, i], k) => r[i] = k + 1); return r; };
+  if (xs.length < 5) return null;
+  const rx = rank(xs), ry = rank(ys), n = xs.length;
+  const d2 = rx.reduce((a, v, i) => a + (v - ry[i]) ** 2, 0);
+  return 1 - 6 * d2 / (n * (n * n - 1));
+}
+
+/* =================== Render =================== */
+function destroyCharts() { Object.values(charts).forEach(c => { try { c.destroy(); } catch (e) {} }); charts = {}; }
+
+function render() {
+  destroyCharts();
+  const root = $("contenido");
+  const validos = REG.filter(esValido);
+  if (!REG.length || !validos.length) {
+    const zona = ZONA_URL || $("filtroZona").value;
+    root.innerHTML = `<div class="empty"><strong>Sin resultados</strong>${zona ? `No hay registros de <b>${esc(zona)}</b> con estos filtros.` : "Prueba otra población o limpia la búsqueda."}</div>`;
+    return;
+  }
+  const { rutas, medPob } = agregarRutas(REG);
+  const zona = ZONA_URL || $("filtroZona").value || "";
+  const pobSel = $("filtroPob").value;
+
+  /* ---- KPIs ---- */
+  const prodG = ponderada(validos);
+  const medRutas = median(rutas.map(r => r.prod));
+  /* vs las otras agencias, tipo de población por tipo (urbana con urbana, rural con rural),
+     ponderado por las lecturas de esta agencia: así no gana quien tiene más rutas urbanas */
+  let vsTxt = "";
+  if (zona && DATA.zonas && DATA.zonas.length > 1) {
+    let w = 0, acc = 0;
+    POBS.filter(p => !pobSel || p === pobSel).forEach(p => {
+      const mine = validos.filter(t => t.poblacion === p);
+      const otra = DATA.tareas.filter(t => t.zona && t.zona !== zona && t.poblacion === p && esValido(t));
+      const a = ponderada(mine), b = ponderada(otra);
+      if (a && b) { const L = mine.reduce((x, t) => x + lect(t), 0); acc += L * (a / b); w += L; }
+    });
+    if (w > 0) {
+      const d = (acc / w - 1) * 100;
+      const otras = DATA.zonas.filter(z => z !== zona).map(z => AGENCIAS[z] || z).join(", ");
+      vsTxt = ` · <span class="${d >= 0 ? "up" : "down"}" title="Comparado contra ${esc(otras)} en el mismo tipo de población">${d >= 0 ? "▲" : "▼"} ${fmt(Math.abs(d))} %</span> vs ${esc(otras)} (mismo tipo)`;
+    }
+  }
+  const sosp = REG.filter(t => t.sospechoso).length;
+  const multi = REG.filter(t => (t.dias || 1) > 1).length;
+  const minProm = validos.reduce((a, t) => a + (minOf(t) || 0), 0) / validos.length;
+  const lectProm = validos.reduce((a, t) => a + lect(t), 0) / validos.length;
+
+  /* ---- pausas largas (comida, lluvia, esperas): minutos dentro de la jornada que no se trabajan ---- */
+  const pausaTot = validos.reduce((a, t) => a + (Number(t.pausas_min) || 0), 0);
+  const paradaTot = validos.reduce((a, t) => a + (Number(t.paradas_min) || 0), 0);
+  const pausaBase = validos.reduce((a, t) => a + (Number(t.min_efectivos) || 0) + (Number(t.pausas_min) || 0), 0);
+  const pausaMed = validos.length ? pausaTot / validos.length : null;   // promedio (la mayoría de jornadas no tiene pausas: la mediana daría 0)
+  const paradaMed = validos.length ? paradaTot / validos.length : null;
+  const pausaPctG = pausaBase > 0 ? (pausaTot + paradaTot) / pausaBase * 100 : null;
+  rutas.forEach(r => { r.detProm = (r.pausaProm || 0) + (r.paradaProm || 0); });
+  const conPausa = rutas.filter(r => r.detProm > 0).sort((a, b) => b.detProm - a.detProm);
+  const topPausa = conPausa.slice(0, 15);
+  const porMes = {};
+  validos.forEach(t => { const k = String(t.periodo || "").slice(0, 6); if (!k) return; (porMes[k] = porMes[k] || []).push(t); });
+  const mesesP = Object.keys(porMes).sort().slice(-12).map(k => {
+    const rows = porMes[k];
+    const P = rows.reduce((a, t) => a + (Number(t.pausas_min) || 0), 0);
+    const Q = rows.reduce((a, t) => a + (Number(t.paradas_min) || 0), 0);
+    const T = rows.reduce((a, t) => a + (Number(t.min_efectivos) || 0) + (Number(t.pausas_min) || 0), 0);
+    return { k, prom: P / rows.length, par: Q / rows.length, pct: T > 0 ? (P + Q) / T * 100 : 0, n: rows.length };
+  });
+
+  const opt = Object.entries(DATA.optimizacion || {}).filter(([k]) => rutas.some(r => r.key === k)).map(([k, v]) => ({ key: k, ...v }))
+    .filter(o => o.ahorro_pct != null);
+  const optKpi = opt.length ? `
+    <div class="kpi"><div class="label">Ahorro con el optimizador</div>
+      <div class="value">${pct(median(opt.map(o => o.ahorro_pct)), 1)}</div>
+      <div class="foot">mediana de ${opt.length} rutas · ${fmt(opt.filter(o => o.ahorro_min > 0).reduce((a, o) => a + o.ahorro_min, 0))} min por ciclo</div></div>` : "";
+
+  /* ---- por tipo de población ---- */
+  const pobCards = POBS.map(p => {
+    const rs = validos.filter(t => t.poblacion === p);
+    const nr = new Set(rs.map(keyOf)).size;
+    if (!nr && pobSel !== p) return "";
+    return `<button type="button" class="pob" data-p="${p}" style="--c:${POB_COLOR(p)}" aria-pressed="${pobSel === p}" title="Filtrar ${p}">
+      <div class="t">${p.charAt(0).toUpperCase() + p.slice(1)}</div>
+      <div class="v">${fmt(ponderada(rs))}</div>
+      <div class="m">${nr} rutas · mediana ${fmt(medPob[p])} · ${fmt(median(rs.map(t => t.medidores_km2).filter(v => v != null)))} med/km²</div></button>`;
+  }).join("");
+
+  /* ---- ranking ---- */
+  const usarIndice = !pobSel;
+  const metric = r => usarIndice ? r.indice : r.prod;
+  const orden = [...rutas].filter(r => metric(r) != null).sort((a, b) => metric(b) - metric(a));
+  const top = orden.slice(0, 15), bottom = orden.slice(-15).reverse();
+
+  /* ---- cambio vs ciclo anterior ---- */
+  const conDelta = rutas.filter(r => r.delta != null);
+  const mejoran = conDelta.filter(r => r.delta > 2).length, empeoran = conDelta.filter(r => r.delta < -2).length;
+  const ordD = [...conDelta].sort((a, b) => b.delta - a.delta);
+  const deltaSel = ordD.length > 20 ? ordD.slice(0, 10).concat(ordD.slice(-10)) : ordD;
+
+  /* ---- densidad vs productividad ---- */
+  const conDens = rutas.filter(r => r.dens > 0 && r.prod);
+  const rho = spearman(conDens.map(r => r.dens), conDens.map(r => r.prod));
+
+  root.innerHTML = `
+    <div class="kpis">
+      <div class="kpi"><div class="label">Productividad</div><div class="value">${fmt(prodG)}</div>
+        <div class="foot">ponderada · mediana por ruta ${fmt(medRutas)}${vsTxt}</div></div>
+      <div class="kpi"><div class="label">Rutas</div><div class="value">${rutas.length}</div>
+        <div class="foot">${validos.length} de ${REG.length} registros ruta×mes</div></div>
+      <div class="kpi"><div class="label">Jornada promedio</div><div class="value">${fmt(minProm)} <small>min</small></div>
+        <div class="foot">${fmt(lectProm)} lecturas · ${ST.modo === "ef" ? "minutos efectivos" : "minutos brutos"}</div></div>
+      <div class="kpi"><div class="label">Registros con alerta</div><div class="value">${sosp}</div>
+        <div class="foot">sospechosos ${ST.excluir ? "(excluidos)" : "(incluidos)"} · ${multi} abarcan varios días</div></div>
+      ${optKpi}
+    </div>
+
+    <div class="pobs">${pobCards}</div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>${usarIndice ? "Ranking justo: contra rutas del mismo tipo" : "Más productivas"}</h3>
+        <div class="desc">${usarIndice
+          ? "Índice 100 = la ruta típica de su tipo de población. Una rural en 130 rinde 30 % más que la rural típica."
+          : "Productividad ponderada de cada ruta (todos sus ciclos válidos)."} Clic en una barra para ver el detalle.</div>
+        <div class="chart-wrap"><canvas id="chTop" role="img" aria-label="Rutas más productivas"></canvas></div>
+      </div>
+      <div class="card">
+        <h3>${usarIndice ? "Más abajo de su tipo" : "Menos productivas"}</h3>
+        <div class="desc">Las 15 rutas con ${usarIndice ? "menor índice" : "menor productividad"} — candidatas a revisar con el optimizador.</div>
+        <div class="chart-wrap"><canvas id="chBottom" role="img" aria-label="Rutas menos productivas"></canvas></div>
+      </div>
+    </div>
+    <div class="legend" style="margin:-6px 0 14px">${POBS.map(p => `<span><i style="background:${POB_COLOR(p)}"></i>${p}</span>`).join("")}</div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Cambio contra su ciclo anterior</h3>
+        <div class="desc">Cada ruta comparada consigo misma (último ciclo vs el anterior). ${conDelta.length
+          ? `<b class="up">${mejoran} mejoraron</b> · <b class="down">${empeoran} bajaron</b> · mediana ${pct(median(conDelta.map(r => r.delta)))}`
+          : "Se necesitan al menos 2 ciclos válidos por ruta."}</div>
+        <div class="chart-wrap"><canvas id="chDelta" role="img" aria-label="Cambio de productividad vs ciclo anterior"></canvas></div>
+      </div>
+      <div class="card">
+        <h3>Densidad vs productividad</h3>
+        <div class="desc">Cada punto es una ruta. Entre más medidores por km², más lecturas por jornada${rho != null ? ` (correlación de Spearman ρ = ${fmt(rho, 2)})` : ""}.</div>
+        <div class="chart-wrap"><canvas id="chDens" role="img" aria-label="Densidad de medidores contra productividad"></canvas></div>
+      </div>
+    </div>
+
+    ${opt.length ? `
+    <div class="card" style="margin-bottom:14px">
+      <h3>Real vs optimizado</h3>
+      <div class="desc">Último ciclo de cada ruta. <b>Modelo</b> = el orden real y la propuesta medidos con el mismo modelo de tiempos (comparación justa).
+        <b>Real</b> = minutos efectivos reales contra la estimación (incluye el ritmo del lecturista). Un ahorro negativo significa que el orden real ya era igual o más rápido:
+        la propuesta prioriza recorrer cada calle completa.</div>
+      <div class="table-wrap" style="max-height:340px"><table>
+        <thead><tr><th>Ruta</th><th>Población</th><th>Ciclo</th><th class="num">Base (min)</th><th class="num">Optimizado (min)</th><th class="num">Ahorro (min)</th><th class="num">Ahorro</th><th>Comparación</th></tr></thead>
+        <tbody>${[...opt].sort((a, b) => b.ahorro_pct - a.ahorro_pct).map(o => {
+          const r = rutas.find(x => x.key === o.key) || {};
+          return `<tr class="click" data-key="${esc(o.key)}"><td><b>${esc(o.key)}</b></td><td>${pobPill(r.poblacion)}</td><td>${periodoLbl(o.periodo)}</td>
+            <td class="num">${fmt(o.base_min)}</td><td class="num">${fmt(o.optimizado_min)}</td>
+            <td class="num ${o.ahorro_min > 0 ? "up" : o.ahorro_min < 0 ? "down" : ""}">${fmt(o.ahorro_min)}</td>
+            <td class="num ${o.ahorro_pct > 0 ? "up" : o.ahorro_pct < 0 ? "down" : ""}">${pct(o.ahorro_pct, 1)}</td>
+            <td>${o.metodo === "modelo" ? "modelo vs modelo" : "vs real"}</td></tr>`;
+        }).join("")}</tbody></table></div>
+    </div>` : `
+    <div class="card no-print" style="margin-bottom:14px">
+      <h3>Real vs optimizado</h3>
+      <div class="desc">Para ver cuánto ahorra el optimizador en cada ruta corre una vez
+        <code>python generar_productividad.py --optimizar</code> (la primera vez tarda; después solo calcula lo nuevo).</div>
+    </div>`}
+
+    <div class="card" id="reasCard" style="margin-bottom:14px"></div>
+
+    <div class="card" id="detalle" style="margin-bottom:14px"></div>
+
+    <div class="card">
+      <div class="detail-head">
+        <div><h3>Todas las rutas</h3><div class="desc" style="margin:2px 0 0">Clic en el encabezado para ordenar · clic en una fila para ver su detalle.</div></div>
+      </div>
+      <div class="table-wrap"><table id="tabla"></table></div>
+    </div>
+  `;
+
+  root.querySelectorAll(".pob[data-p]").forEach(b => b.addEventListener("click", () => {
+    $("filtroPob").value = $("filtroPob").value === b.dataset.p ? "" : b.dataset.p; filtrarYRender();
+  }));
+  root.querySelectorAll("tr.click[data-key]").forEach(tr => tr.addEventListener("click", () => verDetalle(tr.dataset.key)));
+
+  /* ---- charts ---- */
+  const tick = css("--muted"), grid = css("--line");
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  Chart.defaults.color = tick;
+  Chart.defaults.borderColor = grid;
+  const label = r => (zona ? r.ruta : r.key);
+  const hbar = (id, list, val, fmtV) => new Chart($(id), {
+    type: "bar",
+    data: { labels: list.map(label), datasets: [{ data: list.map(val), backgroundColor: list.map(r => POB_COLOR(r.poblacion)), borderRadius: 4, maxBarThickness: 16 }] },
+    options: {
+      indexAxis: "y", responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        title: it => list[it[0].dataIndex].key,
+        label: it => { const r = list[it.dataIndex]; return [`${fmtV(it.raw)}`, `productividad ${fmt(r.prod)} · ${r.poblacion || "?"}`, `${r.n} ciclos válidos`]; } } } },
+      scales: { x: { grid: { color: grid }, beginAtZero: true }, y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } },
+      onClick: (e, els) => { if (els.length) verDetalle(list[els[0].index].key); },
+      onHover: (e, els) => { e.native.target.style.cursor = els.length ? "pointer" : "default"; },
+    }
+  });
+  charts.top = hbar("chTop", top, metric, v => usarIndice ? `índice ${fmt(v)}` : `${fmt(v)}`);
+  charts.bottom = hbar("chBottom", bottom, metric, v => usarIndice ? `índice ${fmt(v)}` : `${fmt(v)}`);
+
+  if (deltaSel.length) {
+    charts.delta = new Chart($("chDelta"), {
+      type: "bar",
+      data: { labels: deltaSel.map(label), datasets: [{ data: deltaSel.map(r => r.delta), backgroundColor: deltaSel.map(r => r.delta >= 0 ? css("--good") : css("--bad")), borderRadius: 4, maxBarThickness: 14 }] },
+      options: {
+        indexAxis: "y", responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: {
+          title: it => deltaSel[it[0].dataIndex].key,
+          label: it => { const r = deltaSel[it.dataIndex]; return [`${pct(r.delta, 1)}`, `${periodoLbl(r.prevPer)} → ${periodoLbl(r.ultimoPer)}`, `último ${fmt(r.ultimo)}`]; } } } },
+        scales: { x: { grid: { color: grid }, ticks: { callback: v => v + " %" } }, y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } },
+        onClick: (e, els) => { if (els.length) verDetalle(deltaSel[els[0].index].key); },
+      }
+    });
+  }
+
+  if (conDens.length) {
+    charts.dens = new Chart($("chDens"), {
+      type: "scatter",
+      data: { datasets: POBS.map(p => ({
+        label: p, data: conDens.filter(r => r.poblacion === p).map(r => ({ x: r.dens, y: r.prod, r })),
+        backgroundColor: POB_COLOR(p), pointRadius: 4.5, pointHoverRadius: 7,
+      })).filter(d => d.data.length) },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } }, tooltip: { callbacks: {
+          label: it => { const r = it.raw.r; return `${r.key}: ${fmt(r.prod)} · ${fmt(r.dens)} med/km²`; } } } },
+        scales: {
+          x: { type: "logarithmic", title: { display: true, text: "medidores por km² (escala log)" }, grid: { color: grid },
+               ticks: { callback: v => [10, 30, 100, 300, 1000, 3000, 10000].includes(v) ? fmt(v) : "" } },
+          y: { title: { display: true, text: "productividad" }, grid: { color: grid }, beginAtZero: true }
+        },
+        onClick: (e, els) => { if (els.length) { const d = charts.dens.data.datasets[els[0].datasetIndex].data[els[0].index]; verDetalle(d.r.key); } },
+      }
+    });
+  }
+
+  window.__rutas = rutas;
+  window.__dash = { rutas, medPob, validos, prodG, medRutas, vsTxt: vsTxt.replace(/<[^>]+>/g, "").replace(/^ · /, ""),
+    sosp, multi, minProm, lectProm, opt, top, bottom, topPausa, pausaMed, pausaPctG, deltaSel, conDelta, mejoran, empeoran, conDens, rho, zona, pobSel, usarIndice };
+  renderTabla();
+  renderReas(zona);
+  verDetalle(ST.sel && rutas.some(r => r.key === ST.sel) ? ST.sel : (bottom[0] || top[0] || rutas[0]).key, false);
+}
+
+/* =================== Sugerencias de reasignación entre rutas =================== */
+function reasDeZona(zona) {
+  const R = window.REAS;
+  if (!R || !R.zonas) return null;
+  const zs = zona ? [zona] : Object.keys(R.zonas);
+  const sug = [], casi = [], rutas = {};
+  zs.forEach(z => {
+    const Z = R.zonas[z]; if (!Z) return;
+    (Z.sugerencias || []).forEach(s => sug.push({ ...s, zona: z }));
+    (Z.casi || []).forEach(s => casi.push({ ...s, zona: z }));
+    Object.entries(Z.rutas || {}).forEach(([t, r]) => { rutas[z + "|" + t] = r; });
+  });
+  if (!Object.keys(rutas).length) return null;
+  casi.sort((a, b) => b.ahorro_min - a.ahorro_min);
+  return { sug, casi, rutas, param: R.parametros || {}, generado: R.generado, multi: zs.length > 1 };
+}
+/* rutas que pasarían de más de una jornada a una sola */
+const topeJornada = (P, pob) => (pob || "urbana") === "urbana" ? (P.jornada_max_min || 390) : (P.jornada_max_rural_min || 420);
+function reasLogros(D) {
+  const fin = {};
+  D.sug.forEach(s => { fin[s.zona + "|" + s.de] = s.de_despues_min; fin[s.zona + "|" + s.a] = s.a_despues_min; });
+  let n = 0;
+  Object.entries(fin).forEach(([k, v]) => { const r = D.rutas[k]; const J = r ? topeJornada(D.param, r.poblacion) : 390; if (r && r.min_efectivos > J && v <= J) n++; });
+  return n;
+}
+let REAS_SEL = null, REAS_MAP = null;
+function filaReas(s, i, tag) {
+  return `<tr class="click ${REAS_SEL === s.id ? "sel" : ""}" data-reas="${esc(s.id)}" ${s.casi ? 'style="opacity:.8"' : ""}>
+    <td>${s.casi ? "–" : i + 1}</td>
+    <td class="wrap"><b>${s.n}</b> med. <span style="color:var(--muted)" title="${esc(s.direccion || "")}">${esc((s.direccion || "").slice(0, 18))}</span></td>
+    <td><b>${tag(s)}${esc(s.de)}</b><span class="arrow">→</span><b>${esc(s.a)}</b> ${s.cambia_ciclo ? `<span class="chip" title="Cambia de ciclo ${esc(s.ciclo_de)} a ${esc(s.ciclo_a)}: requiere proceso comercial">ciclo ${esc(s.ciclo_de)}→${esc(s.ciclo_a)}</span>` : ""}</td>
+    <td class="num">${fmt(s.dist_su_ruta_km, 1)}<span class="arrow">→</span>${fmt(s.dist_sugerida_km, 1)} km</td>
+    <td class="num ${s.casi ? "" : "up"}">${fmt(s.ahorro_min)} min</td>
+    <td class="wrap">${s.casi ? `<span class="flag">${esc(s.motivo || "")}</span> ` : ""}${fmt(s.de_antes_min)}<span class="arrow">→</span><b>${fmt(s.de_despues_min)}</b>${(s.de_dias || 1) > 1 ? ` <span class="flag">${s.de_dias} días</span>` : ""}
+      <span style="color:var(--muted)">·</span> ${fmt(s.a_antes_min)}<span class="arrow">→</span><b>${fmt(s.a_despues_min)}</b></td></tr>`;
+}
+const REAS_HEAD = `<thead><tr><th>#</th><th>Grupo</th><th>De → a</th><th class="num" title="Distancia a su ruta → a la ruta sugerida">Distancia</th><th class="num">Ahorro</th><th title="Minutos de la ruta de origen y de la de destino, antes → después">Origen · destino (min)</th></tr></thead>`;
+function renderReas(zona) {
+  const el = $("reasCard"); if (!el) return;
+  if (REAS_MAP) { try { REAS_MAP.remove(); } catch (e) {} REAS_MAP = null; }
+  const D = reasDeZona(zona);
+  window.__reas = D;
+  if (!D) {
+    el.innerHTML = `<h3>Sugerencias de reasignación entre rutas</h3>
+      <div class="desc">${window.REAS
+        ? `No hay análisis de reasignación para ${esc(zona || "esta selección")}: el último análisis (${esc((window.REAS.generado || "").slice(0, 16))}) solo trae ${esc(Object.keys(window.REAS.zonas || {}).join(", ") || "ninguna zona")}. Revisa que sus Detallados estén en Drive y vuelve a correr <code>python reasignacion.py</code>.`
+        : `Corre <code>python reasignacion.py</code> en <code>backend\\ml_rutas</code> para ver qué servicios conviene pasar a otra ruta.`}</div>`;
+    return;
+  }
+  const P = D.param, sug = D.sug, casi = D.casi || [];
+  const tot = sug.reduce((a, s) => a + s.ahorro_min, 0), km = sug.reduce((a, s) => a + s.ahorro_km, 0);
+  const med = sug.reduce((a, s) => a + s.n, 0), cc = sug.filter(s => s.cambia_ciclo).length;
+  const largas = Object.values(D.rutas).filter(r => r.min_efectivos > topeJornada(P, r.poblacion)).length;
+  const dias2 = Object.values(D.rutas).filter(r => (r.dias || 1) > 1).length;
+  const tag = s => (D.multi ? s.zona + " " : "");
+  el.innerHTML = `
+    <h3>Sugerencias de reasignación entre rutas</h3>
+    <div class="desc">Grupos de medidores (rancherías o localidades) que quedan lejos de su ruta y más cerca de otra.
+      Pasarlos acorta la ruta de origen y casi no alarga la de destino. Solo se sugieren entre rutas de la misma periodicidad (mensual con mensual, bimestral con bimestral). Es una sugerencia para que el ingeniero
+      evalúe el cambio de ruta/ciclo; los tiempos son estimados con distancias en línea recta × ${P.sinuosidad || 1.35}
+      a ${P.vel_vehiculo_kmh || 25} km/h en vehículo. Solo se sugieren cambios que ahorran ${P.min_ahorro_min || 50} min o más y en los que la ruta
+      destino sigue cabiendo en un día: ${P.jornada_max_min || 390} min si es urbana, ${P.jornada_max_rural_min || 420} min si es rural o media urbana.</div>
+    <div class="reas-sum">
+      <span><b>${sug.length}</b> sugerencias</span>
+      ${sug.length ? `<span><b>${fmt(med)}</b> medidores</span>
+      <span>ahorro ≈ <b class="up">${fmt(tot)} min</b> (${fmt(km, 1)} km) por ciclo</span>
+      <span><b>${reasLogros(D)}</b> de ${largas} rutas que se pasan de su jornada quedarían dentro</span>` : `<span>${largas} rutas se pasan de su jornada</span>`}
+      <span>${dias2} rutas se leyeron en varios días</span>
+      ${casi.length ? `<span>${casi.length} casi califican</span>` : ""}
+      ${cc ? `<span class="chip">${cc} cambian de ciclo</span>` : ""}
+    </div>
+    <div class="reas-grid">
+      <div>
+        ${sug.length ? `<div class="table-wrap" style="max-height:${casi.length ? 260 : 420}px"><table>${REAS_HEAD}<tbody>${sug.map((s, i) => filaReas(s, i, tag)).join("")}</tbody></table></div>`
+          : `<div class="callout">Ningún cambio cumple las reglas: ahorrar al menos ${P.min_ahorro_min || 50} min y que la ruta destino siga cabiendo en su jornada.${largas ? ` Las ${largas} rutas que se pasan de su jornada lo hacen por su tamaño, no por grupos aislados.` : ""}</div>`}
+        ${casi.length ? `<div class="note" style="margin:10px 0 6px"><b>Casi califican</b> — ahorran entre ${P.casi_min || 25} y ${(P.min_ahorro_min || 50) - 1} min, o ahorran más pero la ruta destino ya no cabría. Para que el ingeniero los conozca.</div>
+          <div class="table-wrap" style="max-height:${sug.length ? 160 : 340}px"><table>${REAS_HEAD}<tbody>${casi.map((s, i) => filaReas(s, i, tag)).join("")}</tbody></table></div>` : ""}
+      </div>
+      <div>
+        <div id="reasMap" role="img" aria-label="Mapa de rutas y sugerencias de reasignación"></div>
+        <div class="map-legend" id="reasLegend"></div>
+        <div class="note" id="reasInfo"></div>
+      </div>
+    </div>`;
+  el.querySelectorAll("tr[data-reas]").forEach(tr => tr.addEventListener("click", () => verReas(tr.dataset.reas)));
+  const todas = sug.concat(casi);
+  if (sug.length) verReas(REAS_SEL && todas.some(s => s.id === REAS_SEL) ? REAS_SEL : sug[0].id);
+  else verZonaReas();
+}
+function mapaReas() {
+  if (!window.L) { $("reasMap").innerHTML = '<div class="empty" style="padding:30px">No se pudo cargar el mapa (sin internet).</div>'; return null; }
+  if (!REAS_MAP) {
+    REAS_MAP = L.map("reasMap", { scrollWheelZoom: false, preferCanvas: true });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(REAS_MAP);
+    REAS_MAP.__layer = L.layerGroup().addTo(REAS_MAP);
+  }
+  return REAS_MAP;
+}
+const RUTA_COLORES = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#dc2626", "#4f46e5", "#ca8a04"];
+/* Sin sugerencia seleccionada: todas las rutas de la zona, un color por tarea */
+function verZonaReas() {
+  const D = window.__reas; const m = mapaReas(); if (!D || !m) return;
+  const lay = m.__layer; lay.clearLayers();
+  const all = [];
+  Object.entries(D.rutas).forEach(([k, r], i) => {
+    const c = RUTA_COLORES[i % RUTA_COLORES.length];
+    (r.pts || []).forEach(p => { all.push(p); L.circleMarker(p, { radius: 2.5, color: c, weight: 0, fillOpacity: .75 }).bindTooltip(`Tarea ${esc(r.tarea)} · ${esc(r.poblacion || "")}`).addTo(lay); });
+  });
+  if (all.length) m.fitBounds(L.latLngBounds(all).pad(0.03));
+  $("reasLegend").innerHTML = "<span>Cada color es una tarea · pasa el cursor sobre un punto para ver cuál es</span>";
+  $("reasInfo").innerHTML = `${Object.keys(D.rutas).length} tareas analizadas.${(D.casi || []).length ? " Da clic en una fila de “casi califican” para verla en el mapa." : ""}`;
+  setTimeout(() => m.invalidateSize(), 50);
+}
+function verReas(id) {
+  const D = window.__reas; if (!D) return;
+  const s = D.sug.concat(D.casi || []).find(x => x.id === id); if (!s) return;
+  REAS_SEL = id;
+  document.querySelectorAll("tr[data-reas]").forEach(tr => tr.classList.toggle("sel", tr.dataset.reas === id));
+  const A = D.rutas[s.zona + "|" + s.de] || { pts: [] }, B = D.rutas[s.zona + "|" + s.a] || { pts: [] };
+  $("reasLegend").innerHTML = `<span><i style="background:#94a3b8"></i>ruta de origen</span><span><i style="background:#2563eb"></i>ruta sugerida</span><span><i style="background:#ea580c"></i>medidores a pasar</span><a href="#" id="verZona">ver todas las rutas</a>`;
+  $("verZona").onclick = e => { e.preventDefault(); REAS_SEL = null; document.querySelectorAll("tr[data-reas]").forEach(tr => tr.classList.remove("sel")); verZonaReas(); };
+  $("reasInfo").innerHTML = `${s.casi ? `<span class="flag">casi califica: ${esc(s.motivo || "")}</span><br>` : ""}<b>${s.n} medidores</b> de la tarea <b>${esc(s.de)}</b> (ciclo ${esc(s.ciclo_de)}) a la <b>${esc(s.a)}</b> (ciclo ${esc(s.ciclo_a)}).
+    Están a ${fmt(s.dist_su_ruta_km, 1)} km del resto de su ruta y a ${fmt(s.dist_sugerida_km, 1)} km de la sugerida.
+    La ${esc(s.de)} baja de ${fmt(s.de_antes_min)} a ${fmt(s.de_despues_min)} min; la ${esc(s.a)} sube de ${fmt(s.a_antes_min)} a ${fmt(s.a_despues_min)} min.
+    RPU: ${s.rpus.slice(0, 8).map(esc).join(", ")}${s.rpus.length > 8 ? ` y ${s.rpus.length - 8} más (todos en el Excel)` : ""}.`;
+  if (!mapaReas()) return;
+  const lay = REAS_MAP.__layer; lay.clearLayers();
+  const grupo = new Set(s.pts.map(p => p.join(",")));
+  A.pts.forEach(p => { if (!grupo.has(p.join(","))) L.circleMarker(p, { radius: 3, color: "#94a3b8", weight: 1, fillOpacity: .7 }).addTo(lay); });
+  B.pts.forEach(p => L.circleMarker(p, { radius: 3, color: "#2563eb", weight: 1, fillOpacity: .7 }).addTo(lay));
+  s.pts.forEach((p, i) => L.circleMarker(p, { radius: 6, color: "#ea580c", weight: 2, fillOpacity: .85 })
+    .bindTooltip(`RPU ${esc(s.rpus[i])}${s.dirs && s.dirs[i] ? " · " + esc(s.dirs[i]) : ""}`).addTo(lay));
+  if (B.pts.length) {
+    let best = null, bd = Infinity;
+    B.pts.forEach(p => { const d = (p[0] - s.centro[0]) ** 2 + (p[1] - s.centro[1]) ** 2; if (d < bd) { bd = d; best = p; } });
+    L.polyline([s.centro, best], { color: "#ea580c", dashArray: "6 6", weight: 2 }).addTo(lay);
+  }
+  const all = A.pts.concat(B.pts);
+  if (all.length) REAS_MAP.fitBounds(L.latLngBounds(all).pad(0.05));
+  setTimeout(() => REAS_MAP.invalidateSize(), 50);
+}
+
+/* =================== Tabla ordenable =================== */
+const COLS = [
+  { k: "key", t: "Ruta", v: r => r.key },
+  { k: "poblacion", t: "Población", v: r => r.poblacion, h: r => pobPill(r.poblacion) },
+  { k: "dens", t: "Med/km²", num: 1, v: r => r.dens, h: r => fmt(r.dens) },
+  { k: "n", t: "Ciclos", num: 1, v: r => r.n },
+  { k: "prod", t: "Productividad", num: 1, v: r => r.prod, h: r => `<b>${fmt(r.prod)}</b>` },
+  { k: "indice", t: "Índice", num: 1, v: r => r.indice, h: r => `<span class="idx ${r.indice >= 105 ? "up" : r.indice <= 90 ? "down" : ""}">${fmt(r.indice)}</span>` },
+  { k: "ultimo", t: "Último ciclo", num: 1, v: r => r.ultimo, h: r => `${fmt(r.ultimo)} <span style="color:var(--muted)">${periodoLbl(r.ultimoPer)}</span>` },
+  { k: "delta", t: "Δ vs anterior", num: 1, v: r => r.delta, h: r => `<span class="${r.delta > 2 ? "up" : r.delta < -2 ? "down" : ""}">${pct(r.delta)}</span>` },
+  { k: "minProm", t: "Min prom.", num: 1, v: r => r.minProm, h: r => fmt(r.minProm) },
+  { k: "lectProm", t: "Lecturas", num: 1, v: r => r.lectProm, h: r => fmt(r.lectProm) },
+  { k: "nAlertas", t: "Alertas", num: 1, v: r => r.nAlertas, h: r => r.nAlertas ? `<span class="flag">${r.nAlertas}</span>` : "" },
+];
+function renderTabla() {
+  const rutas = [...(window.__rutas || [])];
+  const c = COLS.find(x => x.k === ST.sort.k) || COLS[4];
+  rutas.sort((a, b) => {
+    const va = c.v(a), vb = c.v(b);
+    if (va == null && vb == null) return 0; if (va == null) return 1; if (vb == null) return -1;
+    return (typeof va === "string" ? va.localeCompare(vb) : va - vb) * ST.sort.dir;
+  });
+  $("tabla").innerHTML = `<thead><tr>${COLS.map(x => `<th class="sortable ${x.num ? "num" : ""}" data-k="${x.k}" aria-sort="${ST.sort.k === x.k ? (ST.sort.dir > 0 ? "ascending" : "descending") : "none"}">${x.t}${ST.sort.k === x.k ? `<span class="arr">${ST.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`).join("")}</tr></thead>
+    <tbody>${rutas.map(r => `<tr class="click ${ST.sel === r.key ? "sel" : ""}" data-key="${esc(r.key)}">${COLS.map(x => `<td class="${x.num ? "num" : ""}">${x.h ? x.h(r) : esc(x.v(r))}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  $("tabla").querySelectorAll("th[data-k]").forEach(th => th.addEventListener("click", () => {
+    ST.sort = { k: th.dataset.k, dir: ST.sort.k === th.dataset.k ? -ST.sort.dir : (th.dataset.k === "key" || th.dataset.k === "poblacion" ? 1 : -1) };
+    renderTabla();
+  }));
+  $("tabla").querySelectorAll("tr[data-key]").forEach(tr => tr.addEventListener("click", () => verDetalle(tr.dataset.key)));
+}
+
+/* =================== Detalle de una ruta =================== */
+function verDetalle(key, scroll = true) {
+  const r = (window.__rutas || []).find(x => x.key === key);
+  const el = $("detalle");
+  if (!r || !el) return;
+  ST.sel = key;
+  document.querySelectorAll("#tabla tr[data-key]").forEach(tr => tr.classList.toggle("sel", tr.dataset.key === key));
+  const o = (DATA.optimizacion || {})[key];
+  const filas = r.all;
+  const mj = (DATA.mejores || {})[key];
+  const ultimoOk = r.ok[r.ok.length - 1] || filas[filas.length - 1];
+  const ais = (ultimoOk && ultimoOk.aislados) || [];
+  const sinCalc = !!ultimoOk && !("aislados" in ultimoOk);   // productividad.json generado antes de esta versión
+  const urb = (r.poblacion || "urbana") === "urbana";
+  const titulo = s_ => String(s_ || "").toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  const mejorHtml = (mj && mj.mejor) ? `
+      <div class="fbox">
+        <div class="ft">🏆 Mejor marca</div>
+        <div class="fv">${fmt(mj.mejor.real_sin_pausas_min)} <small>min sin paradas</small></div>
+        <div class="fm">${periodoLbl(String(mj.mejor.mes || "").replace("-", ""))}${mj.mejor.tarea ? " · tarea " + esc(mj.mejor.tarea) : ""}
+          ${mj.mejor.lecturista ? "· " + esc(titulo(mj.mejor.lecturista)) : ""}<br>
+          ${fmt(mj.mejor.seg_por_servicio, 1)} s por servicio · ${fmt(mj.mejor.real_total_min)} min en total
+          ${mj.n_meses ? `· mejor de ${mj.n_meses} mes(es)` : ""}
+          ${mj.diferencia_mejor_vs_peor_seg ? `<br>Entre su mejor y su peor mes: <b>${fmt(mj.diferencia_mejor_vs_peor_seg, 1)} s</b> por servicio` : ""}</div>
+      </div>` : `
+      <div class="fbox"><div class="ft">🏆 Mejor marca</div><div class="fm">${sinCalc || !DATA.mejores
+        ? "Falta recalcular: corre <code>python generar_productividad.py --optimizar</code> en backend\\ml_rutas (después de <code>mejores_recorridos.py</code>)."
+        : "Esta ruta no tiene un mes que haya leído al menos el 80 % de sus servicios con horas completas."}</div></div>`;
+  const aisHtml = `
+      <div class="fbox">
+        <div class="ft">📍 Servicios aislados <small>(${periodoLbl(ultimoOk && ultimoOk.periodo)})</small></div>
+        ${ais.length ? `<div class="fv">${ais.reduce((a, g) => a + g.n, 0)} <small>servicio(s)</small></div>
+          <ul class="flist">${ais.slice(0, 4).map(g => `<li><b>${esc(g.dirs.join(", "))}</b> — a ${g.dist_m >= 1000 ? fmt(g.dist_m / 1000, 1) + " km" : fmt(g.dist_m) + " m"} del resto${urb ? ` (~${fmt(g.ida_vuelta_min)} min ida y vuelta a pie)` : ""}</li>`).join("")}</ul>
+          <div class="fm">Conviene leerlos con la camioneta o pasarlos a refoleo.</div>`
+        : sinCalc ? `<div class="fm">Falta recalcular la productividad (ver Mejor marca).</div>`
+        : `<div class="fm">Ninguno: todos los medidores quedan cerca del resto de la ruta.</div>`}
+      </div>`;
+  const abrirHtml = `
+      <div class="fbox">
+        <div class="ft">🗺️ Abrir en el optimizador</div>
+        <div class="fm">Carga en el mapa los servicios del último Detallado de esta ruta
+          (${esc(periodoLbl(ultimoOk && ultimoOk.periodo))}${ultimoOk && ultimoOk.tarea_mes ? ", tarea " + esc(ultimoOk.tarea_mes) : ""}) para generar su ruta.</div>
+        <button class="btn primary" id="btnAbrirOpt" style="margin-top:8px" ${ultimoOk && ultimoOk.source ? "" : "disabled"}>Abrir ruta ${esc(r.ruta)} →</button>
+      </div>`;
+  el.innerHTML = `
+    <div class="detail-head">
+      <div>
+        <h3>Ruta ${esc(r.key)} ${pobPill(r.poblacion)}</h3>
+        <div class="desc" style="margin:2px 0 0">${AGENCIAS[r.zona] ? esc(AGENCIAS[r.zona]) + " · " : ""}${fmt(r.dens)} medidores/km² · índice ${fmt(r.indice)} vs ${esc(r.poblacion || "su tipo")}</div>
+        ${ultimoOk && ultimoOk.grupo_cuentas ? `<div class="desc" style="margin:2px 0 0">Rutas de Cuenta: <b>${esc(ultimoOk.grupo_cuentas.replace(/\b\d{2}DU\d{2}[A-Z]/g, ""))}</b>
+          · tareas del sistema: ${esc([...new Set(filas.map(t => t.tarea_mes).filter(Boolean))].join(", "))}</div>` : ""}
+      </div>
+      <select id="selRuta" aria-label="Elegir ruta" style="max-width:260px">${[...window.__rutas].sort((a, b) => a.key.localeCompare(b.key)).map(x => `<option value="${esc(x.key)}" ${x.key === key ? "selected" : ""}>${esc(x.key)}</option>`).join("")}</select>
+    </div>
+    <div class="mini">
+      <div><span>Productividad</span><b>${fmt(r.prod)}</b></div>
+      <div><span>Último ciclo</span><b>${fmt(r.ultimo)} <small class="${r.delta > 2 ? "up" : r.delta < -2 ? "down" : ""}">${r.delta != null ? pct(r.delta) : ""}</small></b></div>
+      <div><span>Lecturas prom.</span><b>${fmt(r.lectProm)}</b></div>
+      <div><span>Min prom.</span><b>${fmt(r.minProm)}</b></div>
+      <div><span>Detenido prom.</span><b style="color:var(--pausa)">${fmt(r.detProm)} <small>min</small></b></div>
+      ${o ? `<div><span>Ahorro optimizador</span><b class="${o.ahorro_pct > 0 ? "up" : "down"}">${pct(o.ahorro_pct, 1)}</b></div>` : ""}
+    </div>
+    <div class="ficha">${mejorHtml}${aisHtml}${abrirHtml}</div>
+    <div class="grid" style="margin-bottom:0">
+      <div><div class="chart-wrap sm"><canvas id="chDet" role="img" aria-label="Minutos trabajando, pausas y productividad por mes"></canvas></div></div>
+      <div class="table-wrap" style="max-height:260px"><table>
+        <thead><tr><th>Ciclo</th><th>Tarea</th><th class="num">Lecturas</th><th class="num">Min CFE</th><th class="num">Min efect.</th><th class="num">Prod CFE</th><th class="num">Prod efect.</th><th class="num">Paradas</th><th class="num">Pausas</th><th>Lecturista</th><th>Alertas</th></tr></thead>
+        <tbody>${filas.slice().reverse().map(t => `<tr style="${esValido(t) ? "" : "opacity:.55"}">
+          <td>${periodoLbl(t.periodo)}</td><td>${esc(t.tarea_mes || "")}</td><td class="num">${fmt(t.l_tomadas)}</td>
+          <td class="num">${fmt(t.minutos)}</td><td class="num">${fmt(t.min_efectivos)}</td>
+          <td class="num">${fmt(t.productividad)}</td><td class="num"><b>${fmt(t.productividad_efectiva)}</b></td>
+          <td class="num" title="${fmt(t.paradas_n)} parada(s)">${t.paradas_min ? fmt(t.paradas_min) + " min" : "—"}</td>
+          <td class="num" title="${fmt(t.pausas_n)} pausa(s)">${t.pausas_min ? fmt(t.pausas_min) + " min" : "—"}</td>
+          <td title="${esc(t.lecturista)}">${esc((t.lecturista || "").split(" ").slice(0, 2).join(" "))}${t.n_lecturistas > 1 ? ` <span class="flag">${t.n_lecturistas} lect.</span>` : ""}</td>
+          <td>${(t.alertas || []).map(a => `<span class="flag ${/corta|pocas|larga|GPS/.test(a) ? "bad" : ""}">${esc(a)}</span>`).join("")}</td></tr>`).join("")}</tbody>
+      </table></div>
+    </div>
+    <div class="note">Los registros atenuados no cuentan en los promedios (sospechosos${ST.modo === "cfe" ? " o de varios días" : ""}).
+      Minutos efectivos = solo intervalos entre lecturas de hasta ${DATA.criterios ? DATA.criterios.pausa_max_urbana_min : 20} min (urbana) o ${DATA.criterios ? DATA.criterios.pausa_max_disperso_min : 30} min (rural / media urbana).</div>`;
+  $("selRuta").addEventListener("change", e => verDetalle(e.target.value));
+  const bA = $("btnAbrirOpt");
+  if (bA) bA.addEventListener("click", () => abrirEnOptimizador(ultimoOk.source, r.ruta));
+  if (charts.det) charts.det.destroy();
+  charts.det = new Chart($("chDet"), {
+    data: {
+      labels: filas.map(t => periodoLbl(t.periodo)),
+      datasets: [
+        { type: "line", label: "Productividad", data: filas.map(prodOf), yAxisID: "y2", order: 0,
+          borderColor: css("--text"), backgroundColor: css("--text"), tension: 0, pointRadius: 4, borderWidth: 2 },
+        { type: "bar", label: "Caminando y leyendo", data: filas.map(t => Math.max(0, (Number(t.min_efectivos) || 0) - (Number(t.paradas_min) || 0))), yAxisID: "y", stack: "m", order: 1,
+          backgroundColor: filas.map(t => esValido(t) ? css("--cfe") : css("--border")), borderRadius: 0, maxBarThickness: 46 },
+        { type: "bar", label: "Paradas", data: filas.map(t => Number(t.paradas_min) || 0), yAxisID: "y", stack: "m", order: 1,
+          backgroundColor: css("--parada"), maxBarThickness: 46 },
+        { type: "bar", label: "Pausas largas", data: filas.map(t => Number(t.pausas_min) || 0), yAxisID: "y", stack: "m", order: 1,
+          backgroundColor: css("--pausa"), borderRadius: { topLeft: 5, topRight: 5 }, maxBarThickness: 46 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } } },
+      scales: {
+        y: { stacked: true, beginAtZero: true, grid: { color: css("--line") }, title: { display: true, text: "minutos en campo" } },
+        y2: { position: "right", beginAtZero: true, grid: { display: false }, title: { display: true, text: "productividad" } },
+        x: { stacked: true, grid: { display: false } }
+      }
+    }
+  });
+  if (scroll) el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* =================== Regresar al optimizador (misma pestaña) =================== */
+function vieneDelOptimizador() {
+  try {
+    if (!document.referrer || history.length < 2) return false;
+    const u = new URL(document.referrer);
+    return u.origin === location.origin && /(\/|index\.html)$/.test(u.pathname);
+  } catch (e) { return false; }
+}
+function irAlOptimizador() {
+  if (vieneDelOptimizador()) history.back();      // regresa a la misma ventana, con la ruta que tenías
+  else location.href = "index.html";
+}
+function abrirEnOptimizador(archivo, ruta) {
+  if (!archivo) return;
+  try { sessionStorage.setItem("cfe_abrir_detallado", JSON.stringify({ archivo, ruta, t: Date.now() })); } catch (e) {}
+  irAlOptimizador();
+}
+
+/* =================== Exportar =================== */
+$("btnExcel").addEventListener("click", () => {
+  const rutas = window.__rutas || [];
+  if (!rutas.length) return;
+  const modo = ST.modo === "ef" ? "efectiva" : "CFE";
+  const hoja1 = rutas.map(r => ({
+    Ruta: r.key, Zona: r.zona, Agencia: AGENCIAS[r.zona] || "", Poblacion: r.poblacion,
+    "Medidores/km2": r.dens != null ? +r.dens.toFixed(1) : null, "Ciclos validos": r.n,
+    ["Productividad " + modo]: r.prod != null ? +r.prod.toFixed(1) : null,
+    "Indice vs su tipo": r.indice != null ? +r.indice.toFixed(0) : null,
+    "Ultimo ciclo": r.ultimo != null ? +r.ultimo.toFixed(1) : null, "Periodo ultimo": r.ultimoPer,
+    "Cambio vs anterior %": r.delta != null ? +r.delta.toFixed(1) : null,
+    "Minutos prom": r.minProm != null ? +r.minProm.toFixed(1) : null, "Lecturas prom": r.lectProm != null ? +r.lectProm.toFixed(0) : null,
+    "Ahorro optimizador %": (DATA.optimizacion || {})[r.key]?.ahorro_pct ?? null,
+  }));
+  const hoja2 = REG.map(t => ({
+    Ruta: keyOf(t), Periodo: t.periodo, Tarea: t.tarea_mes, Poblacion: t.poblacion, Lecturas: t.l_tomadas,
+    "Min CFE": t.minutos, "Min efectivos": t.min_efectivos, Dias: t.dias, "Prod CFE": t.productividad,
+    "Prod efectiva": t.productividad_efectiva, Alertas: (t.alertas || []).join(", "), Sospechoso: t.sospechoso ? "si" : "",
+  }));
+  if (window.XLSX) {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hoja1), "Rutas");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hoja2), "Ciclos");
+    const RD = window.__reas;
+    if (RD && RD.sug.length) {
+      const hoja3 = [];
+      RD.sug.forEach((sg, i) => sg.rpus.forEach((rpu, j) => hoja3.push({
+        Sugerencia: i + 1, Zona: sg.zona, "De tarea": sg.de, "Ciclo actual": sg.ciclo_de, "A tarea": sg.a, "Ciclo nuevo": sg.ciclo_a,
+        "Cambia ciclo": sg.cambia_ciclo ? "si" : "", RPU: rpu, Direccion: (sg.dirs || [])[j] || "",
+        Latitud: sg.pts[j][0], Longitud: sg.pts[j][1], "Ahorro grupo (min)": sg.ahorro_min,
+      })));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hoja3), "Reasignaciones");
+    }
+    XLSX.writeFile(wb, `productividad_${(ZONA_URL || $("filtroZona").value || "todas")}_${modo}.xlsx`);
+  } else {
+    const cols = Object.keys(hoja1[0]);
+    const csv = [cols.join(",")].concat(hoja1.map(o => cols.map(c => JSON.stringify(o[c] ?? "")).join(","))).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
+    a.download = "productividad.csv"; a.click();
+  }
+});
+/* =================== Reporte PDF (mismo estilo que "Reporte de resultados" del optimizador) =================== */
+const PDF_COL = { urbana: "#2563eb", "media urbana": "#d97706", rural: "#059669", good: "#059669", bad: "#dc2626", grid: "#e2e8f0", text: "#475569" };
+
+/* Dibuja una gráfica fuera de pantalla con colores claros y la regresa como imagen PNG */
+function chartImage(config, wpx, hpx) {
+  const box = document.createElement("div");
+  box.style.cssText = `position:fixed;left:-10000px;top:0;width:${wpx}px;height:${hpx}px;background:#fff`;
+  const cv = document.createElement("canvas");
+  cv.width = wpx; cv.height = hpx; box.appendChild(cv); document.body.appendChild(box);
+  const bg = { id: "bg", beforeDraw: c => { const x = c.ctx; x.save(); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.restore(); } };
+  config.options = Object.assign({ responsive: false, maintainAspectRatio: false, animation: false, devicePixelRatio: 2 }, config.options || {});
+  config.plugins = (config.plugins || []).concat([bg]);
+  const prevColor = Chart.defaults.color;
+  Chart.defaults.color = PDF_COL.text;
+  const ch = new Chart(cv, config);
+  const url = cv.toDataURL("image/jpeg", 0.9);   // JPEG: el PDF pesa ~1 MB en lugar de 50 MB (fondo blanco ya pintado)
+  ch.destroy(); box.remove();
+  Chart.defaults.color = prevColor;
+  return url;
+}
+
+function pdfHBar(list, val, label, colors) {
+  return {
+    type: "bar",
+    data: { labels: list.map(label), datasets: [{ data: list.map(val), backgroundColor: colors, borderRadius: 3, barThickness: 20 }] },
+    options: {
+      indexAxis: "y", plugins: { legend: { display: false } },
+      scales: { x: { grid: { color: PDF_COL.grid }, beginAtZero: true, ticks: { font: { size: 21 } } },
+                y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 21 } } } },
+    }
+  };
+}
+
+const fechaLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+async function exportarPDF() {
+  const D = window.__dash;
+  if (!D || !D.rutas.length) { alert("No hay datos para el reporte"); return; }
+  if (!window.jspdf) { alert("No se pudo cargar la librería de PDF (revisa tu conexión a internet)."); return; }
+  const btn = $("btnPdf"); const txt = btn.textContent; btn.disabled = true; btn.textContent = "Generando…";
+  try {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF("portrait", "mm", "a4");
+    const PW = 210, PH = 297, M = 14, CW = PW - 2 * M;
+    const C_DARK = [31, 91, 81], C_GRAY = [100, 116, 139], C_TEXT = [30, 41, 59], C_LINE = [226, 232, 240], C_SOFT = [238, 246, 243];
+    const C_GOOD = [5, 150, 105], C_BAD = [220, 38, 38];
+    const now = new Date();
+    let y = 0;
+    const clean = s => String(s == null ? "" : s)
+      .replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/→/g, "->").replace(/[▲]/g, "+").replace(/[▼]/g, "-")
+      .replace(/−/g, "-").replace(/[–—]/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/ρ/g, "rho").replace(/Δ/g, "Cambio")
+      .replace(/[^\x20-\x7E -ÿ]/g, "").replace(/\s+/g, " ").trim();
+    const n0 = v => fmt(v), n1 = v => fmt(v, 1);
+
+    const header = () => {
+      doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(...C_GRAY);
+      doc.text(clean("CFE - Reporte de productividad de rutas"), M, 10);
+      doc.setDrawColor(...C_LINE); doc.setLineWidth(0.3); doc.line(M, 12, PW - M, 12);
+    };
+    const ensure = h => { if (y + h > PH - 16) { doc.addPage(); header(); y = 18; } };
+    const section = (title, minAfter = 22) => {
+      ensure(14 + minAfter); y += 2;
+      doc.setFillColor(...C_DARK); doc.roundedRect(M, y, CW, 8, 1.5, 1.5, "F");
+      doc.setTextColor(255); doc.setFont("helvetica", "bold"); doc.setFontSize(10.5);
+      doc.text(clean(title), M + 3, y + 5.5); y += 12; doc.setTextColor(...C_TEXT);
+    };
+    const para = (text, o = {}) => {
+      const size = o.size || 9;
+      doc.setFont("helvetica", o.bold ? "bold" : "normal"); doc.setFontSize(size); doc.setTextColor(...(o.color || C_TEXT));
+      const lines = doc.splitTextToSize(clean(text), o.width || CW); const lh = size * 0.42;
+      lines.forEach(l => { ensure(lh + 1); doc.text(l, o.x || M, y); y += lh; });
+      y += o.after != null ? o.after : 2;
+    };
+    const bullets = items => {
+      items.forEach(it => {
+        doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(...C_TEXT);
+        const lines = doc.splitTextToSize(clean(it), CW - 6); ensure(lines.length * 3.9 + 1);
+        doc.text("-", M + 1, y); lines.forEach(l => { doc.text(l, M + 5, y); y += 3.9; }); y += 0.8;
+      });
+      y += 1.5;
+    };
+    const table = (heads, rows, widths, aligns, o = {}) => {
+      const fs = o.size || 8, lh = fs * 0.4;
+      const drawHead = () => {
+        ensure(9);
+        doc.setFillColor(...C_SOFT); doc.rect(M, y - 4, CW, 7, "F");
+        doc.setFont("helvetica", "bold"); doc.setFontSize(fs); doc.setTextColor(...C_DARK);
+        let x = M;
+        heads.forEach((h, i) => { const w = widths[i]; aligns[i] === "r" ? doc.text(clean(h), x + w - 1.5, y, { align: "right" }) : doc.text(clean(h), x + 1.5, y); x += w; });
+        y += 5.6;
+      };
+      drawHead();
+      rows.forEach((r, ri) => {
+        doc.setFont("helvetica", "normal"); doc.setFontSize(fs);
+        const cells = r.map((c, i) => doc.splitTextToSize(clean(c), widths[i] - 3));
+        const rh = Math.max(1, ...cells.map(c => c.length)) * lh + 2.2;
+        if (y + rh > PH - 16) { doc.addPage(); header(); y = 18; drawHead(); }
+        doc.setFont("helvetica", "normal"); doc.setFontSize(fs);
+        let x = M;
+        cells.forEach((lines, i) => {
+          const w = widths[i];
+          const col = o.color ? o.color(ri, i) : null;
+          doc.setTextColor(...(col || C_TEXT));
+          lines.forEach((l, li) => aligns[i] === "r" ? doc.text(l, x + w - 1.5, y + li * lh, { align: "right" }) : doc.text(l, x + 1.5, y + li * lh));
+          x += w;
+        });
+        doc.setDrawColor(...C_LINE); doc.setLineWidth(0.2); doc.line(M, y - 3.6 + rh, M + CW, y - 3.6 + rh);
+        y += rh;
+      });
+      y += 3;
+    };
+    const image = (url, wmm, hmm) => { ensure(hmm + 2); doc.addImage(url, url.startsWith("data:image/jpeg") ? "JPEG" : "PNG", M + (CW - wmm) / 2, y, wmm, hmm, undefined, "FAST"); y += hmm + 3; };
+    const kpiBoxes = (kpis, perRow = 4) => {
+      const bw = (CW - (perRow - 1) * 3) / perRow, bh = 16;
+      const rowsN = Math.ceil(kpis.length / perRow); ensure(rowsN * (bh + 3));
+      kpis.forEach((k, i) => {
+        const bx = M + (i % perRow) * (bw + 3), by = y + Math.floor(i / perRow) * (bh + 3);
+        doc.setFillColor(247, 252, 250); doc.setDrawColor(204, 227, 220); doc.roundedRect(bx, by, bw, bh, 1.8, 1.8, "FD");
+        doc.setFont("helvetica", "normal"); doc.setFontSize(7.2); doc.setTextColor(...C_GRAY);
+        doc.splitTextToSize(clean(k[0]), bw - 4).slice(0, 2).forEach((l, li) => doc.text(l, bx + 2.2, by + 4.2 + li * 3));
+        doc.setFont("helvetica", "bold"); doc.setFontSize(12); doc.setTextColor(...(k[2] || C_DARK));
+        doc.text(clean(k[1]), bx + 2.2, by + 13.2);
+      });
+      y += rowsN * (bh + 3) + 2;
+    };
+
+    /* ---------- datos ---------- */
+    const zona = D.zona, agencia = AGENCIAS[zona] || "";
+    const modoTxt = ST.modo === "ef" ? "Minutos efectivos (sin noches entre días ni pausas largas)" : "Fórmula CFE (de la primera a la última lectura)";
+    const pers = REG.map(t => String(t.periodo || "")).filter(Boolean).sort();
+    const crit = DATA.criterios || {};
+    const label = r => (zona ? r.ruta : r.key);
+
+    /* ---------- encabezado ---------- */
+    y = 10;
+    try {
+      const logo = await fetch("logo-cfe.png").then(r => r.blob()).then(b => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); }));
+      doc.addImage(logo, "PNG", M, y, 44, 13);
+    } catch (e) { }
+    doc.setTextColor(...C_TEXT); doc.setFont("helvetica", "bold"); doc.setFontSize(14);
+    doc.text(clean("Reporte de productividad de rutas"), PW - M, y + 5, { align: "right" });
+    doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...C_GRAY);
+    doc.text(clean(`CFE - ${agencia || zona || "Todas las agencias"} - Área comercial (lectura de medidores)`), PW - M, y + 11, { align: "right" });
+    y = 30;
+
+    const ficha = [
+      ["Fecha del reporte", `${now.toLocaleDateString("es-MX")} ${now.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}`],
+      ["Zona · agencia", zona ? `${zona}${agencia ? " · " + agencia : ""}` : "Todas"],
+      ["Tipo de población", D.pobSel ? D.pobSel : "Todas"],
+      ["Periodos incluidos", pers.length ? `${periodoLbl(pers[0])} a ${periodoLbl(pers[pers.length - 1])}` : "-"],
+      ["Cálculo de minutos", modoTxt],
+      ["Registros usados", `${D.validos.length} de ${REG.length} registros ruta×mes${ST.excluir ? " (sin sospechosos)" : " (incluye sospechosos)"}`],
+      ["Datos generados", (DATA.generado || "-").slice(0, 16)],
+    ];
+    doc.setDrawColor(...C_LINE); doc.setFillColor(248, 250, 252);
+    const fichaH = ficha.length * 5.2 + 4; doc.roundedRect(M, y, CW, fichaH, 2, 2, "FD");
+    let yy = y + 5;
+    ficha.forEach(([k, v]) => {
+      doc.setFont("helvetica", "bold"); doc.setFontSize(8.6); doc.setTextColor(...C_GRAY); doc.text(clean(k), M + 3, yy);
+      doc.setFont("helvetica", "normal"); doc.setTextColor(...C_TEXT); doc.text(doc.splitTextToSize(clean(v), CW - 58)[0], M + 55, yy);
+      yy += 5.2;
+    });
+    y += fichaH + 5;
+
+    /* ---------- 1. resumen ---------- */
+    section("1. Resumen");
+    const optMed = D.opt.length ? median(D.opt.map(o => o.ahorro_pct)) : null;
+    kpiBoxes([
+      ["Productividad (ponderada)", n0(D.prodG)],
+      ["Mediana por ruta", n0(D.medRutas)],
+      ["Rutas", String(D.rutas.length)],
+      ["Registros ruta×mes", String(D.validos.length)],
+      ["Jornada promedio", `${n0(D.minProm)} min`],
+      ["Lecturas por jornada", n0(D.lectProm)],
+      ["Registros sospechosos", String(D.sosp), D.sosp ? C_BAD : null],
+      [D.opt.length ? "Ahorro con optimizador (mediana)" : "Abarcan varios días", D.opt.length ? pct(optMed, 1) : String(D.multi), D.opt.length ? (optMed >= 0 ? C_GOOD : C_BAD) : null],
+    ]);
+    if (D.vsTxt) para(`Comparación con otras agencias: ${D.vsTxt}.`, { size: 8.6, color: C_GRAY });
+
+    /* ---------- 2. por tipo de población ---------- */
+    section("2. Productividad por tipo de población");
+    const pobRows = POBS.map(p => {
+      const rs = D.validos.filter(t => t.poblacion === p); if (!rs.length) return null;
+      const nr = new Set(rs.map(keyOf)).size;
+      return [p.charAt(0).toUpperCase() + p.slice(1), String(nr), String(rs.length), n0(ponderada(rs)), n0(D.medPob[p]),
+        n0(median(rs.map(t => t.medidores_km2).filter(v => v != null))), n0(rs.reduce((a, t) => a + (minOf(t) || 0), 0) / rs.length)];
+    }).filter(Boolean);
+    table(["Tipo", "Rutas", "Registros", "Productividad", "Mediana ruta", "Med/km2", "Min/jornada"], pobRows, [30, 18, 22, 28, 28, 28, 28], ["l", "r", "r", "r", "r", "r", "r"]);
+    para("Las rutas rurales y de media urbana tienen los medidores más separados, por eso su productividad es naturalmente menor. Por eso el ranking se hace contra rutas del mismo tipo.", { size: 8.4, color: C_GRAY });
+
+    /* ---------- 3. ranking ---------- */
+    section(D.usarIndice ? "3. Ranking contra rutas del mismo tipo (índice)" : "3. Ranking de rutas", 90);
+    para(D.usarIndice
+      ? "Índice 100 = la ruta típica (mediana) de su tipo de población. Ejemplo: una rural con índice 130 rinde 30 % más que la rural típica; una urbana con 80 rinde 20 % menos que la urbana típica."
+      : "Productividad ponderada de cada ruta con todos sus ciclos válidos.", { size: 8.6 });
+    const metric = r => D.usarIndice ? r.indice : r.prod;
+    const hT = Math.max(150, D.top.length * 30 + 70), hB = Math.max(150, D.bottom.length * 30 + 70);
+    ensure(6 + hT * 0.12);
+    para("Más productivas", { bold: true, size: 9, after: 1 });
+    image(chartImage(pdfHBar(D.top, metric, label, D.top.map(r => PDF_COL[r.poblacion] || "#94a3b8")), 1400, hT), CW, CW * hT / 1400);
+    ensure(6 + hB * 0.12);
+    para("Más abajo de su tipo (candidatas a revisar con el optimizador)", { bold: true, size: 9, after: 1 });
+    image(chartImage(pdfHBar(D.bottom, metric, label, D.bottom.map(r => PDF_COL[r.poblacion] || "#94a3b8")), 1400, hB), CW, CW * hB / 1400);
+    para("Colores: azul = urbana, naranja = media urbana, verde = rural.", { size: 8, color: C_GRAY });
+
+    /* ---------- 4. cambio vs ciclo anterior ---------- */
+    section("4. Cambio contra su ciclo anterior", 80);
+    if (D.deltaSel.length) {
+      para(`Cada ruta se compara consigo misma: su último ciclo contra el anterior. ${D.mejoran} rutas mejoraron (más de +2 %), ${D.empeoran} bajaron (más de -2 %); mediana ${pct(median(D.conDelta.map(r => r.delta)))}.`, { size: 8.6 });
+      const h = Math.max(150, D.deltaSel.length * 30 + 70);
+      const cfg = pdfHBar(D.deltaSel, r => r.delta, label, D.deltaSel.map(r => r.delta >= 0 ? PDF_COL.good : PDF_COL.bad));
+      cfg.options.scales.x.ticks.callback = v => v + " %";
+      image(chartImage(cfg, 1400, h), CW, CW * h / 1400);
+    } else para("Se necesitan al menos dos ciclos válidos por ruta para esta comparación.", { color: C_GRAY });
+
+    /* ---------- 5. densidad ---------- */
+    section("5. Densidad de medidores vs productividad", 80);
+    if (D.conDens.length) {
+      para(`Cada punto es una ruta. Eje horizontal: medidores por km² (escala logarítmica). Eje vertical: productividad. ${D.rho != null ? `Correlación de Spearman rho = ${fmt(D.rho, 2)}: ${Math.abs(D.rho) >= 0.7 ? "relación fuerte" : Math.abs(D.rho) >= 0.4 ? "relación moderada" : "relación débil"} — entre más juntos están los medidores, más lecturas por jornada.` : "Se necesitan al menos 5 rutas para calcular la correlación."}`, { size: 8.6 });
+      const cfg = {
+        type: "scatter",
+        data: { datasets: POBS.map(p => ({ label: p, data: D.conDens.filter(r => r.poblacion === p).map(r => ({ x: r.dens, y: r.prod })), backgroundColor: PDF_COL[p], pointRadius: 8 })).filter(d => d.data.length) },
+        options: {
+          plugins: { legend: { position: "bottom", labels: { font: { size: 20 }, boxWidth: 16 } } },
+          scales: {
+            x: { type: "logarithmic", title: { display: true, text: "medidores por km2", font: { size: 20 } }, grid: { color: PDF_COL.grid },
+                 ticks: { font: { size: 20 }, callback: v => [10, 30, 100, 300, 1000, 3000, 10000].includes(v) ? v : "" } },
+            y: { beginAtZero: true, title: { display: true, text: "productividad", font: { size: 20 } }, grid: { color: PDF_COL.grid }, ticks: { font: { size: 20 } } }
+          }
+        }
+      };
+      image(chartImage(cfg, 1400, 640), CW, CW * 640 / 1400);
+    } else para("Sin datos de densidad.", { color: C_GRAY });
+
+    /* ---------- 6. real vs optimizado ---------- */
+    if (D.opt.length) {
+      section("6. Real vs optimizado (último ciclo de cada ruta)", 40);
+      para("Modelo = el orden real y la propuesta medidos con el mismo modelo de tiempos (comparación justa). Real = minutos efectivos reales contra la estimación. Un ahorro negativo significa que el orden real ya era igual o más rápido: la propuesta prioriza recorrer cada calle completa. Base y Optimizado en minutos.", { size: 8.4 });
+      const rowsO = [...D.opt].sort((a, b) => b.ahorro_pct - a.ahorro_pct);
+      table(["Ruta", "Población", "Ciclo", "Base", "Optimizado", "Ahorro min", "Ahorro %", "Comparación"],
+        rowsO.map(o => { const r = D.rutas.find(x => x.key === o.key) || {}; return [o.key, r.poblacion || "-", periodoLbl(o.periodo), n0(o.base_min), n0(o.optimizado_min), n0(o.ahorro_min), pct(o.ahorro_pct, 1), o.metodo === "modelo" ? "modelo vs modelo" : "vs real"]; }),
+        [26, 26, 18, 18, 22, 22, 20, 30], ["l", "l", "l", "r", "r", "r", "r", "l"],
+        { color: (ri, ci) => (ci === 5 || ci === 6) ? (rowsO[ri].ahorro_min > 0 ? C_GOOD : rowsO[ri].ahorro_min < 0 ? C_BAD : null) : null });
+    }
+
+    /* ---------- reasignación entre rutas ---------- */
+    let sn = D.opt.length ? 7 : 6;
+    const RD = window.__reas;
+    if (RD && RD.sug.length) {
+      section(`${sn++}. Sugerencias de reasignación entre rutas`, 40);
+      para(`Grupos de medidores que quedan lejos de su ruta y más cerca de otra. ${RD.sug.length} sugerencias, ${RD.sug.reduce((a, x) => a + x.n, 0)} medidores, ahorro estimado de ${n0(RD.sug.reduce((a, x) => a + x.ahorro_min, 0))} min (${fmt(RD.sug.reduce((a, x) => a + x.ahorro_km, 0), 1)} km) por ciclo; ${reasLogros(RD)} rutas que se pasan de su jornada (${RD.param.jornada_max_min || 390} min urbana, ${RD.param.jornada_max_rural_min || 420} min rural) quedarían dentro. Solo se sugieren cambios que ahorran ${RD.param.min_ahorro_min || 50} min o más. Las que cambian de ciclo requieren proceso comercial. La lista de RPU de cada grupo viene en el Excel (hoja Reasignaciones).`, { size: 8.4 });
+      table(["#", "Medidores", "De", "A", "Ciclo", "Dist. su ruta", "Dist. sugerida", "Ahorro", "Origen min", "Destino min"],
+        RD.sug.map((x, i) => [String(i + 1), `${x.n} ${(x.direccion || "").slice(0, 13)}`, (RD.multi ? x.zona + " " : "") + x.de, x.a,
+          x.cambia_ciclo ? `${x.ciclo_de}->${x.ciclo_a}` : "igual", `${fmt(x.dist_su_ruta_km, 1)} km`, `${fmt(x.dist_sugerida_km, 1)} km`,
+          `${n0(x.ahorro_min)} min`, `${n0(x.de_antes_min)}->${n0(x.de_despues_min)}`, `${n0(x.a_antes_min)}->${n0(x.a_despues_min)}`]),
+        [7, 33, 14, 13, 15, 19, 20, 16, 22, 23], ["l", "l", "l", "l", "l", "r", "r", "r", "r", "r"], { size: 7.6,
+          color: (ri, ci) => ci === 7 ? C_GOOD : (ci === 4 && RD.sug[ri].cambia_ciclo ? [180, 83, 9] : null) });
+      if (RD.casi && RD.casi.length) {
+        para(`Casi convienen (no llegan al mínimo o tienen alguna condición): ${RD.casi.length}. Las 10 con más ahorro:`, { size: 8.4 });
+        table(["Medidores", "De", "A", "Ahorro", "Motivo"],
+          RD.casi.slice(0, 10).map(x => [`${x.n} ${(x.direccion || "").slice(0, 16)}`, (RD.multi ? x.zona + " " : "") + x.de, x.a, `${n0(x.ahorro_min)} min`, (x.motivo || "").slice(0, 60)]),
+          [40, 18, 16, 18, 90], ["l", "l", "l", "r", "l"], { size: 7.4 });
+      }
+    } else {
+      // también se dice cuando no hay sugerencias, para que el reporte no "pierda" la sección
+      section(`${sn++}. Sugerencias de reasignación entre rutas`, 30);
+      para(!RD
+        ? `No hay análisis de reasignación para ${zona ? zona + " · " + agencia : "esta selección"}. Se genera con el entrenamiento diario o corriendo "python reasignacion.py" en backend\\ml_rutas.`
+        : `No hay grupos de medidores que convenga pasar a otra ruta (ninguno ahorra ${RD.param.min_ahorro_min || 50} min o más sin alargar demasiado la ruta de destino).${RD.casi && RD.casi.length ? ` ${RD.casi.length} casi convienen; se ven en el tablero.` : ""}`, { size: 8.4 });
+    }
+
+    /* ---------- todas las rutas ---------- */
+    section(`${sn}. Detalle de todas las rutas`, 30);
+    const rs = [...D.rutas].sort((a, b) => (b.indice ?? -1) - (a.indice ?? -1));
+    table(["Ruta", "Población", "Med/km2", "Ciclos", "Productiv.", "Índice", "Último ciclo", "Cambio", "Min prom", "Lecturas"],
+      rs.map(r => [r.key, r.poblacion || "-", n0(r.dens), String(r.n), n0(r.prod), n0(r.indice), `${n0(r.ultimo)} (${periodoLbl(r.ultimoPer)})`, pct(r.delta), n0(r.minProm), n0(r.lectProm)]),
+      [23, 22, 16, 13, 18, 14, 27, 16, 16, 17], ["l", "l", "r", "r", "r", "r", "r", "r", "r", "r"],
+      { size: 7.6, color: (ri, ci) => ci === 7 && rs[ri].delta != null ? (rs[ri].delta > 2 ? C_GOOD : rs[ri].delta < -2 ? C_BAD : null) : (ci === 5 && rs[ri].indice != null ? (rs[ri].indice >= 105 ? C_GOOD : rs[ri].indice <= 90 ? C_BAD : null) : null) });
+
+    /* ---------- notas ---------- */
+    section("Cómo se calcula", 30);
+    bullets([
+      "Productividad = (lecturas tomadas ÷ minutos) × 390. Es cuántas lecturas se harían en una jornada de 390 minutos a ese ritmo.",
+      `Minutos efectivos: suma de los intervalos entre lecturas consecutivas de hasta ${crit.pausa_max_urbana_min ?? 20} min (urbana) o ${crit.pausa_max_disperso_min ?? 30} min (rural y media urbana). Así no cuentan las noches cuando un Detallado abarca varios días ni las pausas largas (comida). La fórmula CFE usa de la primera a la última lectura.`,
+      "Productividad de un grupo (agencia, tipo o ruta) = total de lecturas ÷ total de minutos × 390. No se promedian productividades, para que una ruta corta no pese igual que una larga.",
+      `Registros sospechosos (excluidos si así se eligió): menos de ${crit.min_efectivos_min ?? 60} min efectivos, menos de ${crit.min_lecturas ?? 30} lecturas o más de ${Math.round((crit.max_efectivos_min ?? 720) / 60)} h efectivas.`,
+      "Tipo de población según la Cuenta (posiciones 8-9: 01 = urbana, otro número = media urbana, letra = rural), confirmado con la densidad de medidores por km².",
+      "Índice = productividad de la ruta ÷ mediana de las rutas de su mismo tipo de población × 100.",
+      "Real vs optimizado: tiempos estimados por el modelo de tiempos (Random Forest entrenado con los Detallados); sirven para comparar órdenes de visita, no son el registro oficial.",
+    ]);
+
+    const nP = doc.getNumberOfPages();
+    for (let i = 1; i <= nP; i++) {
+      doc.setPage(i);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...C_GRAY);
+      doc.text(clean(`Generado por el Optimizador de rutas - ${now.toLocaleDateString("es-MX")}`), M, PH - 8);
+      doc.text(`${i} / ${nP}`, PW - M, PH - 8, { align: "right" });
+    }
+    doc.save(`Reporte_productividad_${zona || "todas"}${D.pobSel ? "_" + D.pobSel.replace(/\s+/g, "_") : ""}_${fechaLocal(now)}.pdf`);
+  } catch (e) {
+    console.error(e); alert("No se pudo generar el PDF: " + (e.message || e));
+  } finally { btn.disabled = false; btn.textContent = txt; }
+}
+$("btnPdf").addEventListener("click", exportarPDF);
+
+/* =================== Inicio =================== */
+cargarJSON("productividad.json");
+</script>
+</body>
+</html>
