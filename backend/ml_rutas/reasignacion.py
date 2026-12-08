@@ -50,8 +50,9 @@ import pandas as pd
 
 from generar_productividad import (
     STORE_DIR, FRONTEND_CANDIDATES, PAUSA_MAX_DISPERSO_MIN, PAUSA_MAX_URBANA_MIN,
-    collect_files, gps_dudoso, leer_detallado, tiempos_efectivos,
+    collect_files, gps_dudoso, leer_detallado, solo_cve1, tiempos_efectivos,
 )
+import cache_archivos as _reg  # registro de Detallados ya procesados
 from poblacion import AGENCIAS, clasificar as clasificar_poblacion, parse_cuenta
 
 # ------------------------- parámetros -------------------------
@@ -193,7 +194,7 @@ def cargar_ruta(path: Path) -> Optional[Dict[str, Any]]:
         d = d.assign(_t=pd.to_datetime(d["FechaHora"], errors="coerce")).sort_values(["_t"], na_position="last")
     elif "Orden" in d.columns:
         d = d.sort_values("Orden")
-    d = d.drop_duplicates("Rpu")
+    d = solo_cve1(d).drop_duplicates("Rpu")   # fotovoltaicos: siempre el Cve 1, no depende del orden
     if len(d) < 5:
         return None
     cuentas = d["Cuenta"].tolist() if "Cuenta" in d.columns else []
@@ -433,7 +434,7 @@ def main() -> None:
     for k, p in sorted(elegidos.items()):
         z, t = k.split("|")
         try:
-            r = cargar_ruta(p)
+            r = _reg.por_archivo("refoleo", p, cargar_ruta, ver=1)
         except Exception as e:
             r = None
             print(f"   ⚠️ {p.name}: {e}")
@@ -441,6 +442,7 @@ def main() -> None:
             por_zona[z][t] = r
         else:
             fallidos.append(p.name)
+    print(f"   📥 Refoleo: {_reg.resumen('refoleo')}")
     if fallidos:
         print(f"   ⚠️ {len(fallidos)} archivos sin coordenadas o ilegibles: {fallidos[:8]}")
 

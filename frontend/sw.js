@@ -2,14 +2,14 @@
    - La página y las librerías quedan guardadas en el teléfono: si la señal se cae, la app abre igual.
    - Los mosaicos del mapa que ya se vieron se guardan (hasta MAX_TILES) para seguir viéndolos sin señal.
    - El servidor (/optimize) y el ruteo (OSRM) nunca se guardan: siempre van a la red. */
-const VERSION = 'cfe-rutas-v4';
+const VERSION = 'cfe-rutas-v14';
 const APP = VERSION + '-app';
 const LIBS = VERSION + '-libs';
 const TILES = VERSION + '-tiles';
 const MAX_TILES = 3000;
 
 const APP_FILES = [
-  './', 'index.html', 'script.js', 'styles.css', 'logo-cfe.png',
+  './', 'index.html', 'script.js', 'styles.css', 'logo-cfe.png', 'logo-app.png',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'
 ];
 const LIB_FILES = [
@@ -20,7 +20,8 @@ const LIB_FILES = [
   'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
   'https://unpkg.com/papaparse@5.4.1/papaparse.min.js',
   'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
+  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+  'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap'
 ];
 
 self.addEventListener('install', (e) => {
@@ -92,7 +93,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const c = await caches.open(APP);
     try {
-      const r = await fetch(req);
+      const r = await fetch(req, { cache: 'no-cache' });   // siempre revisa con el servidor
       if (r && r.ok) c.put(req, r.clone());
       return r;
     } catch (err) {

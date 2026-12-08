@@ -9,22 +9,44 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700;800&family=DM+Mono:wght@400;500&display=swap"/>
 <style>
   :root {
-    --bg: #f4f7f6; --card: #ffffff; --card2: #f7faf9; --border: #dbe7e3; --line: #edf2f0;
-    --text: #0f1f1c; --muted: #5f7471; --cfe: #1F5B51; --cfe-2: #2c7a6d; --cfe-soft: #e8f3f0;
-    --urbana: #2563eb; --media: #d97706; --rural: #059669; --pausa: #c2410c; --parada: #f0a37f;
-    --good: #059669; --bad: #dc2626; --warn: #b45309;
-    --shadow: 0 1px 2px rgba(15, 31, 28, .05), 0 4px 14px rgba(15, 31, 28, .05);
+    --bg: #f1f3ef; --card: #ffffff; --card2: #f6f8f4; --border: #dfe4dc; --line: #e8ece5;
+    --text: #10241f; --muted: #5f716b; --cfe: #0f4a3e; --cfe-2: #1d6b5a; --cfe-soft: #e4efe9; --gold: #e8b04a;
+    --urbana: #0f5a45; --media: #3d8bd9; --rural: #a6b92e; --pausa: #d9b945; --parada: #efe2b0; --camina: #2f6fb0; --linea: #10241f;
+    --good: #1d8a6e; --bad: #c8384f; --warn: #b7791f;
+    --hero-a: #0a352c; --hero-b: #0f4a3e; --hero-c: #0f4a3e;
+    --tip-bg: #10241f; --tip-tx: #ffffff;
+    --volt: #0f5a45; --volt-ink: #0f5a45; --volt-on: #ffffff;
+    --shadow: 0 1px 0 rgba(16,36,31,.03), 0 10px 24px -20px rgba(16,36,31,.35);
+    color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0d1513; --card: #142120; --card2: #182826; --border: #263b37; --line: #1d2e2b;
-      --text: #e6f0ee; --muted: #93aaa5; --cfe: #5fb3a3; --cfe-2: #7cc6b7; --cfe-soft: #16302b;
-      --urbana: #60a5fa; --media: #fbbf24; --rural: #34d399; --pausa: #f97316; --parada: #9a5a3c;
-      --good: #34d399; --bad: #f87171; --warn: #fbbf24;
-      --shadow: none;
+    :root:not([data-theme="light"]) {
+      --bg: #0c1513; --card: #121e1b; --card2: #17251f; --border: #24352f; --line: #1c2b27;
+      --text: #e6eeea; --muted: #8fa39c; --cfe: #5cc4a4; --cfe-2: #86d6bd; --cfe-soft: #14302a; --gold: #f0c065;
+      --urbana: #4cc497; --media: #6aa9ec; --rural: #c9dc5c; --pausa: #e3c65c; --parada: #7a5f3e; --camina: #6fa8e0; --linea: #e6eeea;
+      --good: #4fc1a0; --bad: #f0707f; --warn: #f0c065;
+      --hero-a: #0a2a23; --hero-b: #0d3a31; --hero-c: #0d3a31;
+      --tip-bg: #e6eeea; --tip-tx: #10241f;
+      --volt: #1f7a5e; --volt-ink: #8fe0c0; --volt-on: #ffffff;
+      --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 10px 30px -18px rgba(0,0,0,.8);
+      color-scheme: dark;
     }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0c1513; --card: #121e1b; --card2: #17251f; --border: #24352f; --line: #1c2b27;
+      --text: #e6eeea; --muted: #8fa39c; --cfe: #5cc4a4; --cfe-2: #86d6bd; --cfe-soft: #14302a; --gold: #f0c065;
+      --urbana: #4cc497; --media: #6aa9ec; --rural: #c9dc5c; --pausa: #e3c65c; --parada: #7a5f3e; --camina: #6fa8e0; --linea: #e6eeea;
+      --good: #4fc1a0; --bad: #f0707f; --warn: #f0c065;
+      --hero-a: #0a2a23; --hero-b: #0d3a31; --hero-c: #0d3a31;
+      --tip-bg: #e6eeea; --tip-tx: #10241f;
+      --volt: #1f7a5e; --volt-ink: #8fe0c0; --volt-on: #ffffff;
+      --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 10px 30px -18px rgba(0,0,0,.8);
+    color-scheme: dark;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -153,22 +175,483 @@
   .arrow { color: var(--muted); padding: 0 3px; }
   .map-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: .74rem; color: var(--muted); margin-top: 6px; }
   .map-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  /* Exportar (mismo menú que el optimizador) */
+  .export-wrap { position: relative; }
+  .export-caret { font-size: .78rem; transition: transform .15s; }
+  .export-toggle.is-open .export-caret { transform: rotate(180deg); }
+  .export-toggle:disabled { opacity: .5; cursor: not-allowed; }
+  .export-menu {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 1200; width: min(330px, calc(100vw - 24px));
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, .16); padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .export-menu[hidden] { display: none; }
+  .export-item {
+    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: transparent;
+    border-radius: 10px; padding: 9px 10px; cursor: pointer; font: inherit; color: var(--text);
+  }
+  .export-item:hover:not(:disabled), .export-item:focus-visible { background: var(--cfe-soft); outline: none; }
+  .export-item:disabled { opacity: .45; cursor: not-allowed; }
+  .export-item .ei-ico { font-size: 1.15rem; width: 26px; text-align: center; flex-shrink: 0; }
+  .export-item .ei-txt { display: flex; flex-direction: column; min-width: 0; }
+  .export-item .ei-txt b { font-size: .86rem; }
+  .export-item .ei-txt small { font-size: .74rem; color: var(--muted); font-weight: 500; }
+  .export-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+  /* ================= Rediseño visual ================= */
+  body { font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  header.hero {
+    position: relative; overflow: hidden; align-items: center; color: #fff; border-radius: 20px; padding: 20px 24px; margin-bottom: 14px;
+    background: radial-gradient(900px 300px at 85% -40%, rgba(255,255,255,.14), transparent 60%),
+                radial-gradient(500px 220px at -5% 130%, rgba(201,162,39,.22), transparent 60%),
+                linear-gradient(120deg, var(--hero-a), var(--hero-b) 55%, var(--hero-c));
+    box-shadow: 0 18px 40px -24px rgba(18,58,52,.65);
+  }
+  header.hero::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .09;
+    background-image: linear-gradient(rgba(255,255,255,.9) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.9) 1px, transparent 1px);
+    background-size: 36px 36px; mask-image: linear-gradient(90deg, transparent 30%, #000 100%); -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 100%);
+  }
+  header.hero > * { position: relative; z-index: 1; }
+  .brand { gap: 16px; }
+  .app-logo { height: 78px; margin: -8px 0; width: auto; display: block; filter: drop-shadow(0 6px 12px rgba(0,0,0,.35)); }
+  .brand-logo { background: #fff; border-radius: 12px; padding: 7px 12px; display: grid; place-items: center; box-shadow: 0 6px 16px -8px rgba(0,0,0,.4); }
+  .brand-logo img { height: 26px; width: auto; display: block; }
+  header.hero h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -.02em; color: #fff; }
+  header.hero .sub { color: rgba(255,255,255,.78); }
+  header.hero .badge { color: rgba(255,255,255,.85); background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); padding: 5px 10px; border-radius: 999px; font-size: .74rem; }
+  header.hero .btn { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.28); backdrop-filter: blur(6px); }
+  header.hero .btn:hover { background: rgba(255,255,255,.24); border-color: rgba(255,255,255,.5); }
+  .btn-icon { width: 36px; height: 36px; padding: 0; justify-content: center; font-size: 1rem; }
+
+  .toolbar {
+    position: sticky; top: 8px; z-index: 1000; border-radius: 16px; padding: 12px 16px;
+    background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px);
+  }
+  select, input[type="search"] { border-radius: 10px; padding: 8px 11px; transition: border-color .15s, box-shadow .15s; }
+  select:hover, input[type="search"]:hover { border-color: color-mix(in srgb, var(--cfe) 45%, var(--border)); }
+  .seg { border-radius: 10px; padding: 3px; }
+  .seg button { border-radius: 8px; padding: 6px 12px; transition: background .15s, color .15s; }
+  .seg button[aria-pressed="true"] { background: var(--cfe); color: #fff; box-shadow: 0 4px 10px -4px color-mix(in srgb, var(--cfe) 70%, transparent); }
+
+  .kpis { gap: 14px; margin-bottom: 14px; }
+  .kpi { position: relative; overflow: hidden; border-radius: 16px; padding: 16px 18px; transition: transform .15s, box-shadow .15s; }
+  .kpi:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgba(14,31,27,.35); }
+  .kpi .label { padding-right: 44px; }
+  .kpi .value { font-size: 2rem; font-weight: 800; letter-spacing: -.03em; margin-top: 6px; line-height: 1.1; }
+  .kpi .foot { margin-top: 6px; line-height: 1.4; }
+  .kpi-ico { position: absolute; top: 14px; right: 14px; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: var(--cfe-soft); color: var(--cfe); }
+  .kpi-ico svg { width: 19px; height: 19px; }
+  .kpi.alert .kpi-ico { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+  .kpi.feat { background: linear-gradient(135deg, var(--hero-b), var(--hero-c)); border-color: transparent; color: #fff; }
+  .kpi.feat .label, .kpi.feat .foot { color: rgba(255,255,255,.8); }
+  .kpi.feat .kpi-ico { background: rgba(255,255,255,.16); color: #fff; }
+  .kpi.feat::after { content: ""; position: absolute; right: -40px; bottom: -60px; width: 160px; height: 160px; border-radius: 50%; background: radial-gradient(circle, rgba(201,162,39,.35), transparent 70%); }
+
+  .pobs { gap: 14px; }
+  .pob { position: relative; border: 1px solid var(--border); border-left: 1px solid var(--border); border-radius: 16px; padding: 14px 16px 12px; transition: transform .15s, box-shadow .15s, border-color .15s;
+         background: linear-gradient(135deg, color-mix(in srgb, var(--c) 9%, var(--card)), var(--card) 65%); }
+  .pob:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--c) 45%, var(--border)); }
+  .pob[aria-pressed="true"] { border-color: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); background: color-mix(in srgb, var(--c) 12%, var(--card)); }
+  .p-urbana, .p-media, .p-rural, .pob .t { color: color-mix(in srgb, var(--c, currentColor) 100%, transparent); }
+  .p-urbana { --c: var(--urbana); color: color-mix(in srgb, var(--urbana) 80%, var(--text)); }
+  .p-media { --c: var(--media); color: color-mix(in srgb, var(--media) 60%, var(--text)); }
+  .p-rural { --c: var(--rural); color: color-mix(in srgb, var(--rural) 75%, var(--text)); }
+  .pill::before { background: var(--c, currentColor) !important; }
+  .pob .t { color: color-mix(in srgb, var(--c) 60%, var(--text)) !important; }
+  .pob .t { display: flex; align-items: center; gap: 7px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; }
+  .pob .t::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 22%, transparent); }
+  .pob .v { font-size: 1.7rem; font-weight: 800; letter-spacing: -.02em; margin-top: 2px; }
+  .pob .bar { height: 5px; border-radius: 99px; background: var(--line); margin-top: 9px; overflow: hidden; }
+  .pob .bar i { display: block; height: 100%; border-radius: 99px; background: var(--c); }
+
+  .grid { gap: 14px; }
+  .card { border-radius: 18px; padding: 18px 20px; }
+  .card h3 { font-size: 1rem; font-weight: 750; letter-spacing: -.01em; }
+  .card > h3::before, .detail-head h3::before { content: ""; width: 4px; height: 16px; border-radius: 4px; background: linear-gradient(var(--cfe), var(--cfe-2)); flex: none; }
+  .card .desc { line-height: 1.5; }
+  .legend { justify-content: center; }
+  .legend i, .map-legend i { border-radius: 50%; }
+
+  .table-wrap { border-radius: 12px; border-color: var(--border); }
+  th { background: var(--card2); font-size: .7rem; letter-spacing: .05em; padding: 11px 12px; }
+  td { padding: 10px 12px; }
+  tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--card2) 55%, var(--card)); }
+  tbody tr.click:hover td, tr.sel td { background: var(--cfe-soft) !important; }
+  tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--cfe); }
+  .pill { padding: 2px 9px 2px 8px; font-size: .72rem; display: inline-flex; align-items: center; gap: 5px; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .idx { padding: 2px 8px; border-radius: 8px; }
+  .idx.up { background: color-mix(in srgb, var(--good) 13%, transparent); }
+  .idx.down { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+
+  .mini { gap: 10px; }
+  .mini div { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .mini b { font-size: 1.25rem; font-weight: 800; letter-spacing: -.02em; }
+  .fbox { border-radius: 14px; padding: 12px 14px; }
+  .btn.primary { background: linear-gradient(135deg, var(--cfe), var(--cfe-2)); border-color: transparent; box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--cfe) 80%, transparent); }
+  .btn.primary:hover { filter: brightness(1.06); }
+  footer { margin-top: 26px; }
+  @media print { header.hero { color: #000; background: none; box-shadow: none; } header.hero h1, header.hero .sub { color: #000; } header.hero::after { display: none; } .toolbar { position: static; } }
+
+  /* ===== Gráficas modernas ===== */
+  .card { box-shadow: 0 1px 2px rgba(30,40,30,.04), 0 12px 32px -18px rgba(30,40,30,.18); border-color: var(--border); }
+  .insight { display: flex; align-items: center; gap: 14px; background: linear-gradient(90deg, var(--cfe-soft), color-mix(in srgb, var(--cfe-soft) 40%, var(--card))); border: 1px solid color-mix(in srgb, var(--cfe) 18%, var(--border)); border-radius: 18px; padding: 14px 18px; margin-bottom: 14px; }
+  .insight .ic { width: 42px; height: 42px; border-radius: 13px; background: var(--card); color: var(--cfe); display: grid; place-items: center; flex: none; box-shadow: 0 4px 12px -6px rgba(0,0,0,.2); }
+  .insight .ic svg { width: 22px; height: 22px; }
+  .insight b { color: var(--cfe); }
+  .insight .tx { font-size: .92rem; line-height: 1.45; }
+  .insight .tx small { display: block; color: var(--muted); font-size: .8rem; }
+  .kpi.has-spark { padding-bottom: 50px; }
+  .spark { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; opacity: .95; pointer-events: none; }
+  .spark canvas { width: 100% !important; height: 100% !important; display: block; }
+  .kpi.has-spark .foot { position: relative; z-index: 1; }
+  /* ===== Pestañas del dashboard ===== */
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 5px; margin: 0 0 14px; box-shadow: var(--shadow); width: fit-content; max-width: 100%; }
+  .tabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 650; font-size: .88rem; padding: 8px 16px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; transition: background .15s, color .15s; }
+  .tabs button:hover { color: var(--text); background: var(--card2); }
+  .tabs button.on { background: var(--cfe); color: #fff; box-shadow: 0 6px 14px -8px var(--cfe); }
+  .tabs button svg { width: 16px; height: 16px; }
+  .tabs .n { font-size: .72rem; background: var(--card2); color: var(--muted); border-radius: 999px; padding: 1px 7px; }
+  .tabs button.on .n { background: rgba(255,255,255,.2); color: #fff; }
+  .tab-panel { display: none; animation: tabIn .25s ease; }
+  .tab-panel.on { display: block; }
+  @keyframes tabIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 640px) { .tabs { width: 100%; border-radius: 16px; } .tabs button { flex: 1 1 45%; justify-content: center; padding: 8px 10px; } }
+  @media print { .tabs { display: none !important; } .tab-panel { display: block !important; } }
+  .trend-grid { display: grid; grid-template-columns: 1.65fr 1fr; gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 980px) { .trend-grid { grid-template-columns: 1fr; } }
+  .big-num { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 4px; }
+  .big-num b { font-size: 2.1rem; font-weight: 800; letter-spacing: -.03em; }
+  .chip-up, .chip-down { font-size: .78rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+  .chip-up { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
+  .chip-down { color: var(--bad); background: color-mix(in srgb, var(--bad) 13%, transparent); }
+  .donut-wrap { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: center; }
+  .donut-box { position: relative; height: 190px; }
+  .donut-center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; pointer-events: none; }
+  .donut-center b { font-size: 1.7rem; font-weight: 800; display: block; line-height: 1; }
+  .donut-center span { font-size: .75rem; color: var(--muted); }
+  .dlist { display: grid; gap: 12px; }
+  .dlist div { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; align-items: center; font-size: .9rem; }
+  .dlist i { width: 12px; height: 12px; border-radius: 50%; }
+  .dlist em { font-style: normal; font-weight: 800; }
+  .dlist small { grid-column: 2 / 4; color: var(--muted); font-size: .76rem; margin-top: -8px; }
+
+  /* ================= Tema "Topográfico claro" (v1.4) ================= */
+  :root { --f-disp: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif; --f-body: "Figtree", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; --f-mono: "DM Mono", ui-monospace, Consolas, monospace; }
+  body { font-family: var(--f-body); }
+  ::selection { background: color-mix(in srgb, var(--volt) 25%, transparent); }
+  .ico { width: 17px; height: 17px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ei-ico { color: var(--cfe); display: grid; place-items: center; }
+  .ei-ico .ico { width: 19px; height: 19px; }
+  code { font-family: var(--f-mono); }
+
+  /* encabezado: verde bosque con curvas de nivel */
+  header.hero { background: var(--hero-b); border-radius: 20px; box-shadow: 0 20px 36px -28px rgba(10,53,44,.9); }
+  header.hero::after {
+    opacity: 1; mask-image: none; -webkit-mask-image: none; background-size: auto;
+    background-image:
+      repeating-radial-gradient(ellipse 60% 140% at 92% -10%, transparent 0 22px, rgba(255,255,255,.08) 22px 23px),
+      repeating-radial-gradient(ellipse 40% 120% at 30% 160%, transparent 0 26px, rgba(255,255,255,.05) 26px 27px);
+  }
+  header.hero h1 { font-family: var(--f-disp); font-weight: 800; font-size: clamp(1.35rem, 2.4vw, 1.85rem); letter-spacing: -.03em; line-height: 1.05; }
+  header.hero .sub { font-family: var(--f-mono); font-size: .74rem; color: #b5d6ca; margin-top: 4px; }
+  header.hero .badge { font-family: var(--f-mono); font-size: .7rem; background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.16); display: inline-flex; align-items: center; gap: 7px; }
+  header.hero .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--volt); box-shadow: 0 0 0 3px rgba(255,90,31,.3); }
+  header.hero .btn { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.2); }
+  header.hero .btn:hover { background: #fff; color: #10241f; border-color: #fff; }
+
+  /* barra de filtros */
+  .toolbar { border-radius: 16px; }
+  .field > span, .kpi .label, th, .mini span { font-family: var(--f-mono); font-weight: 500; letter-spacing: .06em; }
+  .field > span { font-size: .64rem; }
+  .seg button[aria-pressed="true"], .tabs button.on { background: var(--text); color: var(--bg); box-shadow: none; }
+  .tabs button.on .n { background: color-mix(in srgb, var(--bg) 20%, transparent); color: var(--bg); }
+  .tabs .n { font-family: var(--f-mono); font-weight: 500; }
+  .tabs button { font-weight: 600; }
+  .switch input { accent-color: var(--cfe); }
+  .status { font-family: var(--f-mono); font-size: .72rem; }
+  .btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); box-shadow: none; }
+  .btn.primary:hover { background: var(--cfe); border-color: var(--cfe); color: #fff; filter: none; }
+  .btn:focus-visible, select:focus-visible, input:focus-visible, .tabs button:focus-visible, .pob:focus-visible { outline: 2px solid var(--volt); outline-offset: 2px; }
+
+  /* números */
+  .kpi .value, .pob .v, .big-num b, .donut-center b, .mini b, .fbox .fv, .dlist em {
+    font-family: var(--f-disp); font-weight: 700; letter-spacing: -.035em; font-variant-numeric: tabular-nums;
+  }
+  .kpi .value { font-size: 2.25rem; }
+  .kpi .label { font-size: .64rem; }
+  .kpi { border-radius: 16px; box-shadow: var(--shadow); }
+  .kpi:hover { transform: none; border-color: color-mix(in srgb, var(--cfe) 40%, var(--border)); box-shadow: var(--shadow); }
+  .kpi-ico { background: var(--card2); color: var(--cfe); border: 1px solid var(--line); border-radius: 50%; }
+  .kpi.alert .kpi-ico { border-color: transparent; }
+  .kpi.feat { background: var(--volt); color: var(--volt-on); }
+  .kpi.feat .label, .kpi.feat .foot { color: color-mix(in srgb, var(--volt-on) 82%, transparent); }
+  .kpi.feat .kpi-ico { background: color-mix(in srgb, var(--volt-on) 16%, transparent); color: var(--volt-on); border-color: transparent; }
+  .kpi.feat::after { right: -30px; bottom: -70px; width: 190px; height: 190px; background: repeating-radial-gradient(circle, transparent 0 9px, color-mix(in srgb, var(--volt-on) 18%, transparent) 9px 10px); }
+
+  /* tarjetas por tipo de población */
+  .pob { background: var(--card); border-radius: 16px; }
+  .pob:hover { transform: none; }
+  .pob .t { font-family: var(--f-mono); font-weight: 500; letter-spacing: .06em; }
+  .pob .bar { height: 6px; }
+
+  /* tarjetas y títulos */
+  .card { border-radius: 18px; box-shadow: var(--shadow); }
+  .card h3, .detail-head h3 { font-family: var(--f-disp); font-weight: 700; font-size: 1.08rem; letter-spacing: -.02em; }
+  .card > h3::before, .detail-head h3::before { width: 10px; height: 10px; border-radius: 50%; background: none; border: 2.5px solid var(--cfe); box-sizing: border-box; }
+  .insight { background: var(--card); border: 1px solid var(--border); border-left: 3px solid var(--volt); border-radius: 16px; }
+  .insight .ic { background: color-mix(in srgb, var(--volt) 12%, var(--card)); color: var(--volt-ink); box-shadow: none; border-radius: 50%; }
+  .insight b { color: var(--text); font-weight: 700; }
+  .chip-up, .chip-down { font-family: var(--f-mono); font-weight: 500; }
+  .donut-center span { font-family: var(--f-mono); }
+
+  /* tablas */
+  th { font-size: .66rem; }
+  td { font-variant-numeric: tabular-nums; }
+  tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--volt); }
+  .idx { font-family: var(--f-mono); font-weight: 500; }
+  .export-menu { border-radius: 14px; box-shadow: 0 18px 36px -18px rgba(16,36,31,.45); }
+  footer { font-family: var(--f-mono); font-size: .7rem; letter-spacing: .02em; }
+  @media (prefers-reduced-motion: reduce) { .tab-panel { animation: none; } * { transition-duration: .01ms !important; } }
+
+  /* ================= v2 · limpio tipo app (sin naranja, claro y oscuro) ================= */
+  :root {
+    --bg: #f3f4f1; --card: #ffffff; --card2: #f6f7f5; --border: #e5e8e3; --line: #eef0ec;
+    --text: #0f1a17; --muted: #667570; --cfe: #0f5a45; --cfe-2: #2f8a68; --cfe-soft: #e5f2eb; --bar-soft: #a8d6be;
+    --good: #12805c; --bad: #c8384f; --warn: #a1700c;
+    --tip-bg: #0f1a17; --tip-tx: #ffffff;
+    --shadow: 0 1px 2px rgba(16,24,20,.04), 0 1px 3px rgba(16,24,20,.04);
+    --f-disp: "Inter Tight", "Inter", "Segoe UI", system-ui, sans-serif;
+    --f-body: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b1110; --card: #121a18; --card2: #18221f; --border: #22302b; --line: #1b2723;
+      --text: #e8efec; --muted: #8fa29b; --cfe: #4cc497; --cfe-2: #7fdcb6; --cfe-soft: #16302a; --bar-soft: #285446;
+      --good: #4cc497; --bad: #f07a88; --warn: #e3c65c;
+      --tip-bg: #e8efec; --tip-tx: #0f1a17;
+      --shadow: 0 1px 0 rgba(255,255,255,.02) inset, 0 8px 24px -16px rgba(0,0,0,.7);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0b1110; --card: #121a18; --card2: #18221f; --border: #22302b; --line: #1b2723;
+    --text: #e8efec; --muted: #8fa29b; --cfe: #4cc497; --cfe-2: #7fdcb6; --cfe-soft: #16302a; --bar-soft: #285446;
+    --good: #4cc497; --bad: #f07a88; --warn: #e3c65c;
+    --tip-bg: #e8efec; --tip-tx: #0f1a17;
+    --shadow: 0 1px 0 rgba(255,255,255,.02) inset, 0 8px 24px -16px rgba(0,0,0,.7);
+  }
+  body { font-family: var(--f-body); font-size: 14px; padding: 16px clamp(12px, 2.4vw, 28px) 36px; letter-spacing: -.005em; }
+  ::selection { background: color-mix(in srgb, var(--cfe) 25%, transparent); }
+
+  /* barra superior blanca: logo, pestañas, acciones */
+  header.hero.topbar {
+    display: flex; align-items: center; flex-wrap: nowrap; gap: 14px;
+    background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 18px;
+    padding: 10px 12px 10px 14px; margin-bottom: 12px; box-shadow: var(--shadow); overflow: visible;
+  }
+  header.hero.topbar::after { display: none; }
+  .topbar .brand { gap: 10px; }
+  .topbar .app-logo { height: 40px; margin: 0; filter: none; }
+  header.hero.topbar h1 { font-family: var(--f-disp); font-size: 1.08rem; font-weight: 700; letter-spacing: -.02em; color: var(--text); line-height: 1.15; }
+  header.hero.topbar .sub { font-family: var(--f-body); font-size: .72rem; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .brand-tx { min-width: 0; max-width: 300px; }
+  .topbar .brand { min-width: 0; flex: 0 1 auto; }
+  .tab-slot { flex: 1 1 auto; min-width: 0; display: flex; justify-content: center; }
+  .tab-slot .tabs { margin: 0; box-shadow: none; border: 0; background: var(--card2); padding: 4px; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tab-slot .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { font-weight: 600; font-size: .85rem; padding: 8px 12px; white-space: nowrap; color: var(--muted); }
+  .tabs button:hover { background: var(--card); color: var(--text); }
+  .tabs button.on, .seg button[aria-pressed="true"] { background: var(--cfe); color: #fff; box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--cfe) 80%, transparent); }
+  :root[data-theme="dark"] .tabs button.on, :root[data-theme="dark"] .seg button[aria-pressed="true"], :root[data-theme="dark"] .btn.primary, :root[data-theme="dark"] header.hero.topbar .btn.primary { color: #07130f; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tabs button.on, :root:not([data-theme="light"]) .seg button[aria-pressed="true"], :root:not([data-theme="light"]) .btn.primary, :root:not([data-theme="light"]) header.hero.topbar .btn.primary { color: #07130f; } }
+  .tabs .n { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+  .tabs button.on .n { background: rgba(255,255,255,.22); color: inherit; }
+  .topbar .head-actions { flex: none; gap: 8px; flex-wrap: nowrap; }
+  header.hero.topbar .badge { font-family: var(--f-body); font-size: .74rem; color: var(--muted); background: transparent; border: 0; padding: 0 4px; }
+  header.hero.topbar .badge::before { background: var(--cfe); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cfe) 22%, transparent); }
+  header.hero.topbar .btn { background: var(--card); color: var(--text); border: 1px solid var(--border); backdrop-filter: none; }
+  header.hero.topbar .btn:hover { border-color: var(--cfe); background: var(--card); color: var(--text); }
+  header.hero.topbar .btn.primary, .btn.primary { background: var(--cfe); border-color: var(--cfe); color: #fff; box-shadow: none; }
+  header.hero.topbar .btn.primary:hover, .btn.primary:hover { background: var(--cfe-2); border-color: var(--cfe-2); color: #fff; }
+  .btn { border-radius: 11px; padding: 8px 13px; }
+  .btn-icon { width: 38px; height: 38px; padding: 0; }
+  @media (max-width: 1320px) {
+    header.hero.topbar { flex-wrap: wrap; }
+    .tab-slot { order: 3; flex-basis: 100%; justify-content: flex-start; }
+    .tab-slot .tabs { width: 100%; border-radius: 14px; }
+    .topbar .head-actions { margin-left: auto; }
+  }
+  @media (max-width: 640px) {
+    .topbar .sub, header.hero.topbar .badge { display: none; }
+    .tab-slot .tabs button { flex: 1 0 auto; padding: 8px 11px; }
+    .toolbar { position: static; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .kpi { padding: 14px; } .kpi .value { font-size: 1.7rem; } .kpi-ico { display: none; } .kpi .label { padding-right: 0; }
+    .kpi.feat { grid-column: 1 / -1; }
+  }
+
+  /* filtros como píldoras */
+  .toolbar { top: 8px; border-radius: 16px; padding: 10px 14px; gap: 8px 14px; align-items: center; background: color-mix(in srgb, var(--card) 92%, transparent); border-color: var(--border); box-shadow: var(--shadow); }
+  .field { flex-direction: row; align-items: center; gap: 8px; }
+  .field > span { font-family: var(--f-body); font-size: .74rem; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--muted); }
+  select, input[type="search"] { border-radius: 999px; padding: 7px 14px; background: var(--card); border-color: var(--border); font-size: .84rem; font-weight: 500; }
+  .seg { border-radius: 999px; padding: 3px; background: var(--card2); border-color: var(--border); }
+  .seg button { border-radius: 999px; padding: 5px 12px; }
+  .switch { font-size: .82rem; font-weight: 500; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); }
+  .status { font-family: var(--f-body); font-size: .74rem; }
+  .btn:focus-visible, select:focus-visible, input:focus-visible, .tabs button:focus-visible, .pob:focus-visible, .attn-row:focus-visible { outline: 2px solid var(--cfe); outline-offset: 2px; }
+
+  /* indicadores */
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .kpi { border-radius: 16px; padding: 16px 18px; border-color: var(--border); box-shadow: var(--shadow); }
+  .kpi:hover { border-color: color-mix(in srgb, var(--cfe) 35%, var(--border)); }
+  .kpi .label { font-family: var(--f-body); font-size: .78rem; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--muted); padding-right: 40px; }
+  .kpi .value { font-family: var(--f-disp); font-size: 2.1rem; font-weight: 700; letter-spacing: -.04em; margin-top: 8px; }
+  .kpi .foot { font-size: .76rem; }
+  .kpi-ico { top: 14px; right: 14px; width: 34px; height: 34px; border-radius: 10px; background: var(--card2); border: 1px solid var(--line); color: var(--muted); }
+  .kpi-ico svg { width: 17px; height: 17px; }
+  .kpi.has-spark { padding-bottom: 58px; }
+  .spark { left: 12px; right: 12px; bottom: 10px; height: 40px; }
+  .kpi.feat { background: var(--cfe); border-color: transparent; color: #fff; }
+  .kpi.feat .label, .kpi.feat .foot { color: rgba(255,255,255,.82); }
+  .kpi.feat .kpi-ico { background: rgba(255,255,255,.14); color: #fff; border-color: transparent; }
+  .kpi.feat::after { right: -40px; bottom: -80px; width: 200px; height: 200px; background: radial-gradient(circle, rgba(255,255,255,.14), transparent 65%); }
+  :root[data-theme="dark"] .kpi.feat { background: #1f6b52; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .kpi.feat { background: #1f6b52; } }
+  .up { color: var(--good); } .down { color: var(--bad); }
+
+  /* tarjetas */
+  .card { border-radius: 18px; padding: 18px 20px; border-color: var(--border); box-shadow: var(--shadow); }
+  .card h3, .detail-head h3 { font-family: var(--f-disp); font-size: 1.02rem; font-weight: 700; letter-spacing: -.02em; }
+  .card > h3::before, .detail-head h3::before, .card-head h3::before { display: none; }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .card-head .hint { font-size: .75rem; color: var(--muted); }
+  .trend-grid { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
+  .trend-grid.two { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  @media (max-width: 980px) { .trend-grid, .trend-grid.two { grid-template-columns: minmax(0, 1fr); } }
+  .chart-wrap.sm { height: 290px; }
+  .legend.lg-left { justify-content: flex-start; margin: 2px 0 8px; }
+  .legend i.dash { width: 14px; height: 0; border-radius: 0; border-top: 2px dashed var(--muted); vertical-align: 3px; background: none; }
+  .grid { gap: 12px; margin-bottom: 12px; }
+
+  /* requiere atención */
+  .insight { display: block; background: var(--cfe-soft); border: 1px solid color-mix(in srgb, var(--cfe) 20%, transparent); border-radius: 14px; padding: 12px 14px; margin: 0 0 10px; }
+  .insight .ic { display: none; }
+  .insight .tx { font-size: .84rem; line-height: 1.45; }
+  .insight b { color: var(--text); }
+  .insight .tx small { font-size: .76rem; margin-top: 2px; }
+  .attn-list { display: grid; }
+  .attn-row { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 9px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
+  .attn-row:last-child { border-bottom: 0; }
+  .attn-row:hover { background: var(--card2); }
+  .attn-ic { width: 34px; height: 34px; border-radius: 10px; background: var(--card2); border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); }
+  .attn-ic svg { width: 16px; height: 16px; }
+  .attn-tx b { display: block; font-size: .86rem; font-weight: 600; }
+  .attn-tx small { font-size: .74rem; color: var(--muted); }
+  .attn-tag { font-size: .72rem; font-weight: 600; color: var(--warn); display: inline-flex; align-items: center; gap: 6px; }
+  .attn-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .attn-tag.bad { color: var(--bad); }
+
+  /* por tipo de población: filas con barra */
+  .pobs-card .pobs { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; }
+  .pob { display: grid; grid-template-columns: minmax(100px, 130px) minmax(60px, 1fr) auto; grid-template-areas: "t bar v" "m m m"; align-items: center; column-gap: 14px; row-gap: 2px;
+         background: none !important; border: 0; border-bottom: 1px solid var(--line); border-radius: 10px; padding: 11px 6px; box-shadow: none; }
+  .pob:last-child { border-bottom: 0; }
+  .pob:hover { background: var(--card2) !important; transform: none; }
+  .pob[aria-pressed="true"] { background: var(--cfe-soft) !important; box-shadow: none; }
+  .pob .t { grid-area: t; font-family: var(--f-body); text-transform: none; letter-spacing: 0; font-size: .86rem; font-weight: 600; color: var(--text) !important; }
+  .pob .t::before { box-shadow: none; }
+  .pob .bar { grid-area: bar; margin: 0; height: 8px; background: var(--card2); }
+  .pob .v { grid-area: v; font-family: var(--f-disp); font-size: 1.15rem; font-weight: 700; margin: 0; text-align: right; }
+  .pob .m { grid-area: m; font-size: .74rem; }
+
+  /* dona */
+  .donut-center b, .big-num b, .mini b, .fbox .fv, .dlist em { font-family: var(--f-disp); font-weight: 700; }
+  .donut-center span { font-family: var(--f-body); }
+  @media (max-width: 560px) { .donut-wrap { grid-template-columns: 1fr; } .donut-box { max-width: 220px; margin: 0 auto; width: 100%; } }
+  input[type="search"] { width: 190px; }
+
+  /* tablas y detalle */
+  .table-wrap { border-color: var(--border); border-radius: 12px; }
+  th { font-family: var(--f-body); font-size: .72rem; font-weight: 600; text-transform: none; letter-spacing: 0; background: var(--card2); }
+  tbody tr:nth-child(even) td { background: transparent; }
+  tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--cfe); }
+  .idx, .chip-up, .chip-down, .tabs .n { font-family: var(--f-body); font-weight: 600; }
+  .mini span { font-family: var(--f-body); text-transform: none; letter-spacing: 0; font-weight: 600; font-size: .72rem; }
+  .flag { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+  footer { font-family: var(--f-body); }
+  @media print { header.hero.topbar { border: 0; box-shadow: none; } }
+
+  .fbox .ft { display: flex; align-items: center; gap: 6px; color: var(--cfe); }
+  .fbox .ft .ico { width: 15px; height: 15px; }
+  @media (max-width: 640px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .kpi { padding: 14px; } .kpi .value { font-size: 1.7rem; } .kpi-ico { display: none; } .kpi .label { padding-right: 0; }
+    .kpi.feat { grid-column: auto; }
+    .kpi.has-spark { grid-column: 1 / -1; }
+  }
+
+  /* ===== v2.1: encabezado en dos renglones, menú Exportar encima ===== */
+  header.hero.topbar { flex-wrap: wrap; row-gap: 0; position: relative; z-index: 1100; padding: 12px 14px 0; }
+  header.hero.topbar > * { z-index: auto; }
+  .topbar .head-actions { margin-left: auto; position: relative; z-index: 2; }
+  .topbar .brand-tx { max-width: none; }
+  header.hero.topbar h1 { font-size: 1.12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab-slot { order: 3; flex: 1 0 100%; justify-content: flex-start; margin-top: 12px; border-top: 1px solid var(--line); padding: 0; }
+  .tab-slot .tabs { width: auto; background: transparent; border-radius: 0; padding: 0; gap: 4px; overflow-x: auto; overflow-y: visible; }
+  .tab-slot .tabs button { position: relative; border-radius: 0; padding: 12px 12px 13px; background: transparent !important; box-shadow: none !important; color: var(--muted); flex: 0 0 auto; }
+  .tab-slot .tabs button:hover { color: var(--text); }
+  .tab-slot .tabs button.on { color: var(--cfe) !important; }
+  .tab-slot .tabs button.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--cfe); }
+  .tab-slot .tabs .n { flex: none; min-width: 26px; text-align: center; padding: 1px 8px; }
+  .tab-slot .tabs button.on .n { background: var(--cfe-soft); color: var(--cfe); }
+  .export-menu { z-index: 1300; }
+  @media (max-width: 640px) {
+    header.hero.topbar { padding: 10px 12px 0; }
+    header.hero.topbar h1 { font-size: 1rem; white-space: normal; }
+    .tab-slot .tabs button { padding: 11px 9px 12px; font-size: .82rem; }
+  }
 </style>
 </head>
 <body>
 
-<header>
+<header class="hero topbar">
   <div class="brand">
-    <div class="brand-mark" aria-hidden="true">CFE</div>
-    <div>
+    <img class="app-logo" src="logo-app.png" alt="Optimizador de rutas CFE"/>
+    <div class="brand-tx">
       <h1 id="titulo">Productividad de rutas</h1>
       <div class="sub" id="subtitulo">Productividad = (lecturas tomadas ÷ minutos) × 390</div>
     </div>
   </div>
+  <div id="tabSlot" class="tab-slot no-print"></div>
   <div class="head-actions">
     <span class="badge" id="badge">Sin datos</span>
-    <button class="btn" id="btnExcel" title="Descargar la tabla de rutas en Excel">⬇ Excel</button>
-    <button class="btn" id="btnPdf" title="Descargar el reporte de productividad en PDF">⬇ PDF</button>
+    <button class="btn btn-icon" id="btnTema" type="button" title="Cambiar tema claro / oscuro" aria-label="Cambiar tema"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg></button>
+    <div class="export-wrap">
+      <button class="btn primary export-toggle" id="btnExportMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="exportMenu">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg> Exportar <span class="export-caret" aria-hidden="true">▾</span>
+      </button>
+      <div class="export-menu" id="exportMenu" role="menu" hidden>
+        <button class="export-item" id="btnPdf" role="menuitem">
+          <span class="ei-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8M16 17H8M10 9H8"/></svg></span>
+          <span class="ei-txt"><b>Reporte de productividad</b><small>PDF con gráficas, rutas y reasignaciones</small></span>
+        </button>
+        <button class="export-item" id="btnExcel" role="menuitem">
+          <span class="ei-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg></span>
+          <span class="ei-txt"><b>Tabla de rutas</b><small>Excel: rutas, ciclos y reasignaciones</small></span>
+        </button>
+        <div class="export-sep" role="separator"></div>
+        <button class="export-item" id="btnCatExcel" role="menuitem">
+          <span class="ei-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V10l7-5 7 5v11"/><path d="M10 21v-6h4v6"/></svg></span>
+          <span class="ei-txt"><b>Catálogo de rutas con colonia</b><small>Excel: ruta de Cuenta completa y colonia o localidad</small></span>
+        </button>
+        <button class="export-item" id="btnCatPdf" role="menuitem">
+          <span class="ei-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg></span>
+          <span class="ei-txt"><b>Catálogo de rutas con colonia</b><small>PDF para imprimir</small></span>
+        </button>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -200,7 +683,7 @@
   <div class="empty">
     <strong>Cargando productividad…</strong>
     Si no aparece, genera el archivo con <code>python generar_productividad.py</code> en <code>backend\ml_rutas</code>
-    y abre esta página desde el botón 📊 Ver Productividad del optimizador.
+    y abre esta página desde el botón Ver productividad del optimizador.
   </div>
 </div>
 
@@ -212,11 +695,37 @@ let DATA = null;
 let REG = [];               // registros ruta×mes filtrados (zona/pob/búsqueda)
 let charts = {};
 let ZONA_URL = null;
-const ST = { modo: "ef", excluir: true, sort: { k: "indice", dir: -1 }, sel: null };
+const ST = { modo: "ef", excluir: true, sort: { k: "indice", dir: -1 }, sel: null, tab: "resumen" };
+try { const t = localStorage.getItem("cfe-dash-tab"); if (t) ST.tab = t; } catch (e) {}
+const TABS = [
+  { id: "resumen",  t: "Resumen",          ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>' },
+  { id: "comparar", t: "Comparar rutas",   ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>' },
+  { id: "opt",      t: "Optimizador",      ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
+  { id: "rutas",    t: "Detalle de rutas", ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>' },
+];
+function irTab(id, scrollTop = false) {
+  if (!TABS.some(t => t.id === id)) id = "resumen";
+  ST.tab = id;
+  try { localStorage.setItem("cfe-dash-tab", id); } catch (e) {}
+  document.querySelectorAll(".tabs [data-tab]").forEach(b => { const on = b.dataset.tab === id; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+  document.querySelectorAll(".tab-panel[data-panel]").forEach(p => p.classList.toggle("on", p.dataset.panel === id));
+  requestAnimationFrame(() => {
+    Object.values(typeof charts === "object" && charts ? charts : {}).forEach(c => { try { c && c.resize && c.resize(); } catch (e) {} });
+    if (id === "opt" && typeof REAS_MAP !== "undefined" && REAS_MAP) { const fix = () => { try { REAS_MAP.invalidateSize(); if (REAS_MAP.__bounds) REAS_MAP.fitBounds(REAS_MAP.__bounds); } catch (e) {} }; fix(); setTimeout(fix, 300); }
+  });
+  if (scrollTop) { const n = document.querySelector(".tabs"); if (n) n.scrollIntoView({ behavior: "smooth", block: "start" }); }
+}
 
 const AGENCIAS = { DU07A: "Ciudad Valles", DU07B: "Santos", DU07D: "Tamazunchale" };
 const MESES = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 const POBS = ["urbana", "media urbana", "rural"];
+const ICO = {
+  prod: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.3 19a9 9 0 1 1 17.4 0"/></svg>',
+  rutas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></svg>',
+  reloj: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  alerta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+  ahorro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
+};
 const POB_CLS = { "urbana": "p-urbana", "media urbana": "p-media", "rural": "p-rural" };
 
 const $ = id => document.getElementById(id);
@@ -382,12 +891,22 @@ function spearman(xs, ys) {
 /* =================== Render =================== */
 function destroyCharts() { Object.values(charts).forEach(c => { try { c.destroy(); } catch (e) {} }); charts = {}; }
 
+function conDeltaInsight(rutas, opt) {
+  const cd = rutas.filter(r => r.delta != null); if (!cd.length) return "";
+  const m = cd.filter(r => r.delta > 2).length, med = median(cd.map(r => r.delta));
+  const ahorro = (opt || []).filter(o => o.ahorro_min > 0).reduce((a, o) => a + o.ahorro_min, 0);
+  return `<div class="insight"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/></svg></div>
+    <div class="tx"><b>${m} de ${cd.length} rutas</b> mejoraron contra su ciclo anterior (mediana ${med >= 0 ? "+" : ""}${fmt(med, 1)} %).${ahorro ? ` El optimizador ahorraría <b>${fmt(ahorro)} min por ciclo</b> en las rutas analizadas.` : ""}
+      <small>Da clic en una barra de cualquier gráfica para ver el detalle de esa ruta.</small></div></div>`;
+}
+
 function render() {
   destroyCharts();
   const root = $("contenido");
   const validos = REG.filter(esValido);
   if (!REG.length || !validos.length) {
     const zona = ZONA_URL || $("filtroZona").value;
+    if ($("tabSlot")) $("tabSlot").innerHTML = "";
     root.innerHTML = `<div class="empty"><strong>Sin resultados</strong>${zona ? `No hay registros de <b>${esc(zona)}</b> con estos filtros.` : "Prueba otra población o limpia la búsqueda."}</div>`;
     return;
   }
@@ -443,7 +962,7 @@ function render() {
   const opt = Object.entries(DATA.optimizacion || {}).filter(([k]) => rutas.some(r => r.key === k)).map(([k, v]) => ({ key: k, ...v }))
     .filter(o => o.ahorro_pct != null);
   const optKpi = opt.length ? `
-    <div class="kpi"><div class="label">Ahorro con el optimizador</div>
+    <div class="kpi feat"><span class="kpi-ico">${ICO.ahorro}</span><div class="label">Ahorro con el optimizador</div>
       <div class="value">${pct(median(opt.map(o => o.ahorro_pct)), 1)}</div>
       <div class="foot">mediana de ${opt.length} rutas · ${fmt(opt.filter(o => o.ahorro_min > 0).reduce((a, o) => a + o.ahorro_min, 0))} min por ciclo</div></div>` : "";
 
@@ -455,9 +974,11 @@ function render() {
     return `<button type="button" class="pob" data-p="${p}" style="--c:${POB_COLOR(p)}" aria-pressed="${pobSel === p}" title="Filtrar ${p}">
       <div class="t">${p.charAt(0).toUpperCase() + p.slice(1)}</div>
       <div class="v">${fmt(ponderada(rs))}</div>
-      <div class="m">${nr} rutas · mediana ${fmt(medPob[p])} · ${fmt(median(rs.map(t => t.medidores_km2).filter(v => v != null)))} med/km²</div></button>`;
+      <div class="m">${nr} rutas · mediana ${fmt(medPob[p])} · ${fmt(median(rs.map(t => t.medidores_km2).filter(v => v != null)))} med/km²</div>
+      <div class="bar" title="${nr} de ${rutas.length} rutas"><i style="width:${rutas.length ? Math.round(nr / rutas.length * 100) : 0}%"></i></div></button>`;
   }).join("");
 
+  const label = r => (zona ? r.ruta : r.key);
   /* ---- ranking ---- */
   const usarIndice = !pobSel;
   const metric = r => usarIndice ? r.indice : r.prod;
@@ -470,25 +991,77 @@ function render() {
   const ordD = [...conDelta].sort((a, b) => b.delta - a.delta);
   const deltaSel = ordD.length > 20 ? ordD.slice(0, 10).concat(ordD.slice(-10)) : ordD;
 
+  /* ---- tendencia mensual (productividad ponderada por mes) ---- */
+  const porMesV = {};
+  validos.forEach(t => { const k = String(t.periodo || "").slice(0, 6); if (k.length === 6) (porMesV[k] = porMesV[k] || []).push(t); });
+  const serie = Object.keys(porMesV).sort().slice(-12).map(k => ({ k, v: ponderada(porMesV[k]), n: porMesV[k].length }));
+  const sUlt = serie.length ? serie[serie.length - 1] : null, sPrev = serie.length > 1 ? serie[serie.length - 2] : null;
+  const sDelta = sUlt && sPrev && sPrev.v ? (sUlt.v / sPrev.v - 1) * 100 : null;
+  const chipD = d => d == null ? "" : `<span class="${d >= 0 ? "chip-up" : "chip-down"}">${d >= 0 ? "▲" : "▼"} ${fmt(Math.abs(d), 1)} %</span>`;
+  /* ---- mezcla de rutas por tipo ---- */
+  const mezcla = POBS.map(p => ({ p, n: rutas.filter(r => r.poblacion === p).length })).filter(m => m.n);
+
   /* ---- densidad vs productividad ---- */
   const conDens = rutas.filter(r => r.dens > 0 && r.prod);
   const rho = spearman(conDens.map(r => r.dens), conDens.map(r => r.prod));
 
   root.innerHTML = `
     <div class="kpis">
-      <div class="kpi"><div class="label">Productividad</div><div class="value">${fmt(prodG)}</div>
-        <div class="foot">ponderada · mediana por ruta ${fmt(medRutas)}${vsTxt}</div></div>
-      <div class="kpi"><div class="label">Rutas</div><div class="value">${rutas.length}</div>
+      <div class="kpi ${serie.length > 1 ? "has-spark" : ""}"><span class="kpi-ico">${ICO.prod}</span><div class="label">Productividad</div><div class="value">${fmt(prodG)}</div>
+        <div class="foot">ponderada · mediana por ruta ${fmt(medRutas)}${vsTxt ? `<br>${vsTxt.replace(/^ · /, "")}` : ""}</div>${serie.length > 1 ? `<div class="spark"><canvas id="chSpark" aria-hidden="true"></canvas></div>` : ""}</div>
+      <div class="kpi"><span class="kpi-ico">${ICO.rutas}</span><div class="label">Rutas</div><div class="value">${rutas.length}</div>
         <div class="foot">${validos.length} de ${REG.length} registros ruta×mes</div></div>
-      <div class="kpi"><div class="label">Jornada promedio</div><div class="value">${fmt(minProm)} <small>min</small></div>
+      <div class="kpi"><span class="kpi-ico">${ICO.reloj}</span><div class="label">Jornada promedio</div><div class="value">${fmt(minProm)} <small>min</small></div>
         <div class="foot">${fmt(lectProm)} lecturas · ${ST.modo === "ef" ? "minutos efectivos" : "minutos brutos"}</div></div>
-      <div class="kpi"><div class="label">Registros con alerta</div><div class="value">${sosp}</div>
+      <div class="kpi alert"><span class="kpi-ico">${ICO.alerta}</span><div class="label">Registros con alerta</div><div class="value">${sosp}</div>
         <div class="foot">sospechosos ${ST.excluir ? "(excluidos)" : "(incluidos)"} · ${multi} abarcan varios días</div></div>
       ${optKpi}
     </div>
 
-    <div class="pobs">${pobCards}</div>
+    <nav class="tabs no-print" role="tablist" aria-label="Secciones del dashboard">
+      ${TABS.map(t => `<button type="button" role="tab" data-tab="${t.id}" class="${ST.tab === t.id ? "on" : ""}" aria-selected="${ST.tab === t.id}">${t.ico}${t.t}${t.id === "opt" && opt.length ? `<span class="n">${opt.length}</span>` : t.id === "rutas" ? `<span class="n">${rutas.length}</span>` : ""}</button>`).join("")}
+    </nav>
 
+    <section class="tab-panel ${ST.tab === "resumen" ? "on" : ""}" data-panel="resumen">
+    <div class="trend-grid">
+      <div class="card">
+        <h3>Productividad por mes</h3>
+        <div class="big-num"><b>${sUlt ? fmt(sUlt.v) : "—"}</b>${chipD(sDelta)}</div>
+        <div class="desc" style="margin-top:0">${sUlt ? `${periodoLbl(sUlt.k)} · ${sPrev ? `vs ${fmt(sPrev.v)} en ${periodoLbl(sPrev.k)}` : "primer mes con datos"} · productividad ponderada por mes` : "Sin meses suficientes."}</div>
+        <div class="legend lg-left"><span><i style="background:var(--cfe)"></i>Último mes</span><span><i style="background:var(--bar-soft)"></i>Meses anteriores</span><span><i class="dash"></i>Mediana de los meses</span></div>
+        <div class="chart-wrap sm"><canvas id="chTrend" role="img" aria-label="Productividad por mes"></canvas></div>
+      </div>
+      <div class="card attn">
+        <div class="card-head"><h3>Requiere atención</h3><span class="hint">${usarIndice ? "más bajas de su tipo" : "menos productivas"}</span></div>
+        ${conDeltaInsight(rutas, opt)}
+        <div class="attn-list">${bottom.slice(0, 5).map(r => {
+          const v = metric(r), mala = usarIndice ? v <= 75 : false;
+          return `<button type="button" class="attn-row" data-key="${esc(r.key)}"><span class="attn-ic">${ICO.rutas}</span>
+            <span class="attn-tx"><b>${esc(label(r))}</b><small>${esc(r.poblacion || "—")} · ${usarIndice ? "índice" : "productividad"} ${fmt(v)}</small></span>
+            <span class="attn-tag ${mala ? "bad" : ""}">${mala ? "Revisar" : "Bajo"}</span></button>`; }).join("")}</div>
+      </div>
+    </div>
+
+    <div class="trend-grid two">
+      <div class="card pobs-card">
+        <div class="card-head"><h3>Por tipo de población</h3><span class="hint">clic para filtrar</span></div>
+        <div class="pobs">${pobCards}</div>
+      </div>
+      <div class="card">
+        <h3>Rutas por tipo de población</h3>
+        <div class="desc">Cuántas rutas hay de cada tipo y cuánto rinde cada grupo.</div>
+        <div class="donut-wrap">
+          <div class="donut-box"><canvas id="chMix" role="img" aria-label="Rutas por tipo de población"></canvas>
+            <div class="donut-center"><div><b>${rutas.length}</b><span>rutas</span></div></div></div>
+          <div class="dlist">${mezcla.map(m => `<div><i style="background:${POB_COLOR(m.p)}"></i><span>${m.p.charAt(0).toUpperCase() + m.p.slice(1)}</span><em>${fmt(m.n / rutas.length * 100)} %</em>
+            <small>${m.n} rutas · productividad ${fmt(medPob[m.p])}</small></div>`).join("")}</div>
+        </div>
+      </div>
+    </div>
+
+    </section>
+
+    <section class="tab-panel ${ST.tab === "comparar" ? "on" : ""}" data-panel="comparar">
     <div class="grid">
       <div class="card">
         <h3>${usarIndice ? "Ranking justo: contra rutas del mismo tipo" : "Más productivas"}</h3>
@@ -520,6 +1093,9 @@ function render() {
       </div>
     </div>
 
+    </section>
+
+    <section class="tab-panel ${ST.tab === "opt" ? "on" : ""}" data-panel="opt">
     ${opt.length ? `
     <div class="card" style="margin-bottom:14px">
       <h3>Real vs optimizado</h3>
@@ -544,7 +1120,9 @@ function render() {
     </div>`}
 
     <div class="card" id="reasCard" style="margin-bottom:14px"></div>
+    </section>
 
+    <section class="tab-panel ${ST.tab === "rutas" ? "on" : ""}" data-panel="rutas">
     <div class="card" id="detalle" style="margin-bottom:14px"></div>
 
     <div class="card">
@@ -553,7 +1131,11 @@ function render() {
       </div>
       <div class="table-wrap"><table id="tabla"></table></div>
     </div>
+    </section>
   `;
+  root.querySelectorAll(".tabs [data-tab]").forEach(b => b.addEventListener("click", () => irTab(b.dataset.tab)));
+  { const slot = $("tabSlot"), nav = root.querySelector("nav.tabs"); if (slot && nav) { slot.innerHTML = ""; slot.appendChild(nav); } }
+  root.querySelectorAll(".attn-row[data-key]").forEach(b => b.addEventListener("click", () => { verDetalle(b.dataset.key); irTab("rutas", true); }));
 
   root.querySelectorAll(".pob[data-p]").forEach(b => b.addEventListener("click", () => {
     $("filtroPob").value = $("filtroPob").value === b.dataset.p ? "" : b.dataset.p; filtrarYRender();
@@ -565,16 +1147,19 @@ function render() {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   Chart.defaults.color = tick;
   Chart.defaults.borderColor = grid;
-  const label = r => (zona ? r.ruta : r.key);
+  Chart.defaults.font.size = 12;
+  Object.assign(Chart.defaults.plugins.tooltip, { backgroundColor: css("--tip-bg"), titleColor: css("--tip-tx"), bodyColor: css("--tip-tx"),
+    padding: 10, cornerRadius: 10, boxPadding: 4, displayColors: false, titleFont: { weight: "700" } });
+  Chart.defaults.scale.border = { display: false };
   const hbar = (id, list, val, fmtV) => new Chart($(id), {
     type: "bar",
-    data: { labels: list.map(label), datasets: [{ data: list.map(val), backgroundColor: list.map(r => POB_COLOR(r.poblacion)), borderRadius: 4, maxBarThickness: 16 }] },
+    data: { labels: list.map(label), datasets: [{ data: list.map(val), backgroundColor: list.map(r => POB_COLOR(r.poblacion)), borderRadius: 999, borderSkipped: false, maxBarThickness: 13, categoryPercentage: .8 }] },
     options: {
       indexAxis: "y", responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false }, tooltip: { callbacks: {
         title: it => list[it[0].dataIndex].key,
         label: it => { const r = list[it.dataIndex]; return [`${fmtV(it.raw)}`, `productividad ${fmt(r.prod)} · ${r.poblacion || "?"}`, `${r.n} ciclos válidos`]; } } } },
-      scales: { x: { grid: { color: grid }, beginAtZero: true }, y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } },
+      scales: { x: { grid: { color: grid, drawTicks: false }, beginAtZero: true, ticks: { padding: 6 } }, y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11, weight: "600" } } } },
       onClick: (e, els) => { if (els.length) verDetalle(list[els[0].index].key); },
       onHover: (e, els) => { e.native.target.style.cursor = els.length ? "pointer" : "default"; },
     }
@@ -582,16 +1167,57 @@ function render() {
   charts.top = hbar("chTop", top, metric, v => usarIndice ? `índice ${fmt(v)}` : `${fmt(v)}`);
   charts.bottom = hbar("chBottom", bottom, metric, v => usarIndice ? `índice ${fmt(v)}` : `${fmt(v)}`);
 
+  const verde = css("--cfe");
+  const grad = (ctx, a1, a2) => { const ch = ctx.chart, area = ch.chartArea; if (!area) return a2;
+    const g = ch.ctx.createLinearGradient(0, area.top, 0, area.bottom); g.addColorStop(0, a1); g.addColorStop(1, a2); return g; };
+  if (serie.length > 1) {
+    const last = serie.length - 1;
+    const suave = css("--bar-soft") || verde + "55";
+    const medS = median(serie.map(m => m.v));
+    charts.trend = new Chart($("chTrend"), {
+      type: "bar",
+      data: { labels: serie.map(m => periodoLbl(m.k)), datasets: [{ data: serie.map(m => Math.round(m.v)),
+        backgroundColor: serie.map((m, i) => i === last ? verde : suave), hoverBackgroundColor: verde,
+        borderRadius: 10, borderSkipped: false, maxBarThickness: 56, categoryPercentage: .78, barPercentage: .9 }] },
+      options: { responsive: true, maintainAspectRatio: false, layout: { padding: { top: 34, right: 6 } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: it => `productividad ${fmt(it.raw)} · ${serie[it.dataIndex].n} registros` } } },
+        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grid: { color: grid, drawTicks: false }, border: { display: false }, ticks: { padding: 8, maxTicksLimit: 5 } } } },
+      plugins: [{ id: "pillUltimo", afterDatasetsDraw(ch) {
+        const c = ch.ctx, A = ch.chartArea;
+        if (medS != null) { const y = ch.scales.y.getPixelForValue(medS); c.save(); c.strokeStyle = css("--muted"); c.globalAlpha = .7; c.setLineDash([4, 4]); c.lineWidth = 1.2;
+          c.beginPath(); c.moveTo(A.left, y); c.lineTo(A.right, y); c.stroke(); c.restore(); }
+        const pt = ch.getDatasetMeta(0).data[last]; if (!pt) return; const txt = fmt(serie[last].v) + (sDelta != null ? `  ${sDelta >= 0 ? "▲" : "▼"} ${fmt(Math.abs(sDelta), 1)} %` : "");
+        c.save(); c.font = "700 12px " + Chart.defaults.font.family; const w = c.measureText(txt).width + 20, h = 26, x0 = Math.max(A.left, Math.min(pt.x - w / 2, A.right - w)), y0 = Math.max(2, pt.y - h - 8);
+        c.fillStyle = css("--tip-bg"); c.beginPath(); c.roundRect(x0, y0, w, h, 9); c.fill();
+        c.fillStyle = css("--tip-tx"); c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(txt, x0 + w / 2, y0 + h / 2 + 1); c.restore(); } }]
+    });
+    if ($("chSpark")) charts.spark = new Chart($("chSpark"), {
+      type: "line",
+      data: { labels: serie.map(m => m.k), datasets: [{ data: serie.map(m => m.v), borderColor: verde, borderWidth: 2, tension: .4, pointRadius: 0, fill: true, backgroundColor: c => grad(c, verde + "40", verde + "00") }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, events: [], plugins: { legend: { display: false }, tooltip: { enabled: false } },
+        scales: { x: { display: false }, y: { display: false } } }
+    });
+  }
+  if (mezcla.length) {
+    charts.mix = new Chart($("chMix"), {
+      type: "doughnut",
+      data: { labels: mezcla.map(m => m.p), datasets: [{ data: mezcla.map(m => m.n), backgroundColor: mezcla.map(m => POB_COLOR(m.p)), borderColor: css("--card"), borderWidth: 4, borderRadius: 6, hoverOffset: 6 }] },
+      options: { responsive: true, maintainAspectRatio: false, cutout: "68%", plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: it => `${it.label}: ${it.raw} rutas` } } },
+        onClick: (e, els) => { if (els.length) { const p = mezcla[els[0].index].p; $("filtroPob").value = $("filtroPob").value === p ? "" : p; filtrarYRender(); } } }
+    });
+  }
+
   if (deltaSel.length) {
     charts.delta = new Chart($("chDelta"), {
       type: "bar",
-      data: { labels: deltaSel.map(label), datasets: [{ data: deltaSel.map(r => r.delta), backgroundColor: deltaSel.map(r => r.delta >= 0 ? css("--good") : css("--bad")), borderRadius: 4, maxBarThickness: 14 }] },
+      data: { labels: deltaSel.map(label), datasets: [{ data: deltaSel.map(r => r.delta), backgroundColor: deltaSel.map(r => r.delta >= 0 ? css("--good") : css("--bad")), borderRadius: 6, borderSkipped: false, maxBarThickness: 12 }] },
       options: {
         indexAxis: "y", responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false }, tooltip: { callbacks: {
           title: it => deltaSel[it[0].dataIndex].key,
           label: it => { const r = deltaSel[it.dataIndex]; return [`${pct(r.delta, 1)}`, `${periodoLbl(r.prevPer)} → ${periodoLbl(r.ultimoPer)}`, `último ${fmt(r.ultimo)}`]; } } } },
-        scales: { x: { grid: { color: grid }, ticks: { callback: v => v + " %" } }, y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } },
+        scales: { x: { grid: { color: c => c.tick.value === 0 ? css("--muted") : grid, drawTicks: false }, ticks: { callback: v => v + " %", padding: 6 } }, y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11, weight: "600" } } } },
         onClick: (e, els) => { if (els.length) verDetalle(deltaSel[els[0].index].key); },
       }
     });
@@ -602,11 +1228,11 @@ function render() {
       type: "scatter",
       data: { datasets: POBS.map(p => ({
         label: p, data: conDens.filter(r => r.poblacion === p).map(r => ({ x: r.dens, y: r.prod, r })),
-        backgroundColor: POB_COLOR(p), pointRadius: 4.5, pointHoverRadius: 7,
+        backgroundColor: POB_COLOR(p) + "cc", borderColor: css("--card"), borderWidth: 1.5, pointRadius: 5, pointHoverRadius: 8,
       })).filter(d => d.data.length) },
       options: {
         responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } }, tooltip: { callbacks: {
+        plugins: { legend: { position: "bottom", labels: { usePointStyle: true, pointStyle: "circle", boxWidth: 8, boxHeight: 8, padding: 16 } }, tooltip: { callbacks: {
           label: it => { const r = it.raw.r; return `${r.key}: ${fmt(r.prod)} · ${fmt(r.dens)} med/km²`; } } } },
         scales: {
           x: { type: "logarithmic", title: { display: true, text: "medidores por km² (escala log)" }, grid: { color: grid },
@@ -721,6 +1347,8 @@ function mapaReas() {
     REAS_MAP = L.map("reasMap", { scrollWheelZoom: false, preferCanvas: true });
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(REAS_MAP);
     REAS_MAP.__layer = L.layerGroup().addTo(REAS_MAP);
+    if (window.ResizeObserver) { const box = $("reasMap"); let w0 = 0;
+      new ResizeObserver(() => { const w = box.clientWidth; if (w && !w0 && REAS_MAP) { REAS_MAP.invalidateSize(); if (REAS_MAP.__bounds) REAS_MAP.fitBounds(REAS_MAP.__bounds); } w0 = w; }).observe(box); }
   }
   return REAS_MAP;
 }
@@ -734,7 +1362,8 @@ function verZonaReas() {
     const c = RUTA_COLORES[i % RUTA_COLORES.length];
     (r.pts || []).forEach(p => { all.push(p); L.circleMarker(p, { radius: 2.5, color: c, weight: 0, fillOpacity: .75 }).bindTooltip(`Tarea ${esc(r.tarea)} · ${esc(r.poblacion || "")}`).addTo(lay); });
   });
-  if (all.length) m.fitBounds(L.latLngBounds(all).pad(0.03));
+  m.__bounds = all.length ? L.latLngBounds(all).pad(0.03) : null;
+  if (all.length) m.fitBounds(m.__bounds);
   $("reasLegend").innerHTML = "<span>Cada color es una tarea · pasa el cursor sobre un punto para ver cuál es</span>";
   $("reasInfo").innerHTML = `${Object.keys(D.rutas).length} tareas analizadas.${(D.casi || []).length ? " Da clic en una fila de “casi califican” para verla en el mapa." : ""}`;
   setTimeout(() => m.invalidateSize(), 50);
@@ -764,7 +1393,8 @@ function verReas(id) {
     L.polyline([s.centro, best], { color: "#ea580c", dashArray: "6 6", weight: 2 }).addTo(lay);
   }
   const all = A.pts.concat(B.pts);
-  if (all.length) REAS_MAP.fitBounds(L.latLngBounds(all).pad(0.05));
+  REAS_MAP.__bounds = all.length ? L.latLngBounds(all).pad(0.05) : null;
+  if (all.length) REAS_MAP.fitBounds(REAS_MAP.__bounds);
   setTimeout(() => REAS_MAP.invalidateSize(), 50);
 }
 
@@ -804,6 +1434,7 @@ function verDetalle(key, scroll = true) {
   const r = (window.__rutas || []).find(x => x.key === key);
   const el = $("detalle");
   if (!r || !el) return;
+  if (scroll && ST.tab !== "rutas") irTab("rutas");
   ST.sel = key;
   document.querySelectorAll("#tabla tr[data-key]").forEach(tr => tr.classList.toggle("sel", tr.dataset.key === key));
   const o = (DATA.optimizacion || {})[key];
@@ -816,7 +1447,7 @@ function verDetalle(key, scroll = true) {
   const titulo = s_ => String(s_ || "").toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
   const mejorHtml = (mj && mj.mejor) ? `
       <div class="fbox">
-        <div class="ft">🏆 Mejor marca</div>
+        <div class="ft"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/><path d="M12 15v4"/></svg> Mejor marca</div>
         <div class="fv">${fmt(mj.mejor.real_sin_pausas_min)} <small>min sin paradas</small></div>
         <div class="fm">${periodoLbl(String(mj.mejor.mes || "").replace("-", ""))}${mj.mejor.tarea ? " · tarea " + esc(mj.mejor.tarea) : ""}
           ${mj.mejor.lecturista ? "· " + esc(titulo(mj.mejor.lecturista)) : ""}<br>
@@ -824,12 +1455,12 @@ function verDetalle(key, scroll = true) {
           ${mj.n_meses ? `· mejor de ${mj.n_meses} mes(es)` : ""}
           ${mj.diferencia_mejor_vs_peor_seg ? `<br>Entre su mejor y su peor mes: <b>${fmt(mj.diferencia_mejor_vs_peor_seg, 1)} s</b> por servicio` : ""}</div>
       </div>` : `
-      <div class="fbox"><div class="ft">🏆 Mejor marca</div><div class="fm">${sinCalc || !DATA.mejores
+      <div class="fbox"><div class="ft"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/><path d="M12 15v4"/></svg> Mejor marca</div><div class="fm">${sinCalc || !DATA.mejores
         ? "Falta recalcular: corre <code>python generar_productividad.py --optimizar</code> en backend\\ml_rutas (después de <code>mejores_recorridos.py</code>)."
         : "Esta ruta no tiene un mes que haya leído al menos el 80 % de sus servicios con horas completas."}</div></div>`;
   const aisHtml = `
       <div class="fbox">
-        <div class="ft">📍 Servicios aislados <small>(${periodoLbl(ultimoOk && ultimoOk.periodo)})</small></div>
+        <div class="ft"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg> Servicios aislados <small>(${periodoLbl(ultimoOk && ultimoOk.periodo)})</small></div>
         ${ais.length ? `<div class="fv">${ais.reduce((a, g) => a + g.n, 0)} <small>servicio(s)</small></div>
           <ul class="flist">${ais.slice(0, 4).map(g => `<li><b>${esc(g.dirs.join(", "))}</b> — a ${g.dist_m >= 1000 ? fmt(g.dist_m / 1000, 1) + " km" : fmt(g.dist_m) + " m"} del resto${urb ? ` (~${fmt(g.ida_vuelta_min)} min ida y vuelta a pie)` : ""}</li>`).join("")}</ul>
           <div class="fm">Conviene leerlos con la camioneta o pasarlos a refoleo.</div>`
@@ -838,7 +1469,7 @@ function verDetalle(key, scroll = true) {
       </div>`;
   const abrirHtml = `
       <div class="fbox">
-        <div class="ft">🗺️ Abrir en el optimizador</div>
+        <div class="ft"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.1 6 9.9 4 3 7v13l6.9-3 4.2 2L21 16V3Z"/><path d="M9.9 4v13M14.1 6v13"/></svg> Abrir en el optimizador</div>
         <div class="fm">Carga en el mapa los servicios del último Detallado de esta ruta
           (${esc(periodoLbl(ultimoOk && ultimoOk.periodo))}${ultimoOk && ultimoOk.tarea_mes ? ", tarea " + esc(ultimoOk.tarea_mes) : ""}) para generar su ruta.</div>
         <button class="btn primary" id="btnAbrirOpt" style="margin-top:8px" ${ultimoOk && ultimoOk.source ? "" : "disabled"}>Abrir ruta ${esc(r.ruta)} →</button>
@@ -887,18 +1518,18 @@ function verDetalle(key, scroll = true) {
       labels: filas.map(t => periodoLbl(t.periodo)),
       datasets: [
         { type: "line", label: "Productividad", data: filas.map(prodOf), yAxisID: "y2", order: 0,
-          borderColor: css("--text"), backgroundColor: css("--text"), tension: 0, pointRadius: 4, borderWidth: 2 },
+          borderColor: css("--linea"), backgroundColor: css("--linea"), tension: .3, pointRadius: 5, pointBorderColor: css("--card"), pointBorderWidth: 2, borderWidth: 2.5 },
         { type: "bar", label: "Caminando y leyendo", data: filas.map(t => Math.max(0, (Number(t.min_efectivos) || 0) - (Number(t.paradas_min) || 0))), yAxisID: "y", stack: "m", order: 1,
-          backgroundColor: filas.map(t => esValido(t) ? css("--cfe") : css("--border")), borderRadius: 0, maxBarThickness: 46 },
+          backgroundColor: filas.map(t => esValido(t) ? css("--camina") : css("--border")), borderRadius: 0, maxBarThickness: 40 },
         { type: "bar", label: "Paradas", data: filas.map(t => Number(t.paradas_min) || 0), yAxisID: "y", stack: "m", order: 1,
-          backgroundColor: css("--parada"), maxBarThickness: 46 },
+          backgroundColor: css("--parada"), maxBarThickness: 40 },
         { type: "bar", label: "Pausas largas", data: filas.map(t => Number(t.pausas_min) || 0), yAxisID: "y", stack: "m", order: 1,
-          backgroundColor: css("--pausa"), borderRadius: { topLeft: 5, topRight: 5 }, maxBarThickness: 46 },
+          backgroundColor: css("--pausa"), borderRadius: { topLeft: 8, topRight: 8 }, maxBarThickness: 40 },
       ]
     },
     options: {
       responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } } },
+      plugins: { legend: { position: "bottom", labels: { usePointStyle: true, pointStyle: "circle", boxWidth: 8, boxHeight: 8, padding: 14 } } },
       scales: {
         y: { stacked: true, beginAtZero: true, grid: { color: css("--line") }, title: { display: true, text: "minutos en campo" } },
         y2: { position: "right", beginAtZero: true, grid: { display: false }, title: { display: true, text: "productividad" } },
@@ -970,7 +1601,7 @@ $("btnExcel").addEventListener("click", () => {
   }
 });
 /* =================== Reporte PDF (mismo estilo que "Reporte de resultados" del optimizador) =================== */
-const PDF_COL = { urbana: "#2563eb", "media urbana": "#d97706", rural: "#059669", good: "#059669", bad: "#dc2626", grid: "#e2e8f0", text: "#475569" };
+const PDF_COL = { urbana: "#3d7ea6", "media urbana": "#f4a261", rural: "#6c757d", good: "#2a9d8f", bad: "#c8445a", grid: "#e2e8f0", text: "#475569" };
 
 /* Dibuja una gráfica fuera de pantalla con colores claros y la regresa como imagen PNG */
 function chartImage(config, wpx, hpx) {
@@ -1007,7 +1638,7 @@ async function exportarPDF() {
   const D = window.__dash;
   if (!D || !D.rutas.length) { alert("No hay datos para el reporte"); return; }
   if (!window.jspdf) { alert("No se pudo cargar la librería de PDF (revisa tu conexión a internet)."); return; }
-  const btn = $("btnPdf"); const txt = btn.textContent; btn.disabled = true; btn.textContent = "Generando…";
+  const btn = $("btnPdf"); const tb = btn.querySelector("b"); const txt = tb.textContent; btn.disabled = true; tb.textContent = "Generando reporte…";
   try {
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF("portrait", "mm", "a4");
@@ -1269,12 +1900,175 @@ async function exportarPDF() {
     doc.save(`Reporte_productividad_${zona || "todas"}${D.pobSel ? "_" + D.pobSel.replace(/\s+/g, "_") : ""}_${fechaLocal(now)}.pdf`);
   } catch (e) {
     console.error(e); alert("No se pudo generar el PDF: " + (e.message || e));
-  } finally { btn.disabled = false; btn.textContent = txt; }
+  } finally { btn.disabled = false; tb.textContent = txt; }
 }
 $("btnPdf").addEventListener("click", exportarPDF);
+/* =================== Catálogo de rutas con colonia / localidad =================== */
+// Una fila por ruta de Cuenta completa (ej. 13DU07A01134) con el nombre de la colonia o localidad,
+// sacado de las direcciones del Detallado (o corregido a mano en catalogos/nombres_rutas.xlsx).
+function catalogoFiltrado() {
+  const cat = (DATA && DATA.catalogo_rutas) || [];
+  if (!cat.length) {
+    alert("El catálogo de rutas todavía no está en los datos.\n\nCorre de nuevo:  python generar_productividad.py --optimizar\n(o espera al entrenamiento automático) y vuelve a abrir el tablero.");
+    return null;
+  }
+  const zona = ZONA_URL || $("filtroZona").value || "";
+  const pob = $("filtroPob").value;
+  const rows = cat.filter(c => (!zona || c.zona === zona || c.agencia === zona) && (!pob || c.poblacion === pob));
+  if (!rows.length) { alert("No hay rutas con los filtros actuales."); return null; }
+  return { rows: rows.slice().sort((a, b) => a.ruta_cuenta.localeCompare(b.ruta_cuenta)), zona, pob };
+}
+function confianzaColonia(c) {
+  if (c.confianza) return c.confianza;
+  if (c.colonia_fuente === "corregida") return "Corregida";
+  if (!c.colonia) return "Sin dato";
+  const n = c.colonia_n || 0;
+  return n >= 20 ? "Alta" : n >= 5 ? "Media" : "Baja (revisar)";
+}
+const fmtMes = p => p && p.length === 6 ? ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"][+p.slice(4) - 1] + " " + p.slice(0, 4) : (p || "");
+const pctList = l => (l || []).map(([n, p]) => `${n} (${p} %)`).join(" · ");
+// lo que abarca la ruta: en ciudad las colonias, en rural las localidades (con % de servicios)
+const abarca = c => (c.colonias_gps && c.colonias_gps.length && (c.pct_urbana == null || c.pct_urbana >= 50 || !(c.localidades || []).length))
+  ? pctList(c.colonias_gps) : (pctList(c.localidades) || (c.otras_colonias || []).join(", "));
+const pobTxt = p => p ? p.charAt(0).toUpperCase() + p.slice(1) : "";
+
+$("btnCatExcel").addEventListener("click", () => {
+  const F = catalogoFiltrado(); if (!F) return;
+  if (!window.XLSX) { alert("No se pudo cargar la librería de Excel (revisa tu conexión a internet)."); return; }
+  const hoja = F.rows.map(c => ({
+    "Ruta de Cuenta": c.ruta_cuenta,
+    "Colonia o localidad": c.colonia || "",
+    "Confianza del nombre": confianzaColonia(c),
+    "Abarca (% de servicios)": abarca(c),
+    "Localidades INEGI (% de servicios)": pctList(c.localidades),
+    "Municipio": c.municipio || "",
+    "Colonias por GPS (% de servicios)": pctList(c.colonias_gps),
+    "Cómo se obtuvo": c.colonia_fuente || "",
+    "Ruta (tablero)": c.ruta_tablero,
+    "Ciclo": c.ciclo, "Agencia": c.agencia + (AGENCIAS[c.agencia] ? " " + AGENCIAS[c.agencia] : ""),
+    "Localidad (código)": c.localidad_cod, "Ruta": c.ruta_num,
+    "Población": pobTxt(c.poblacion), "Periodicidad": c.periodicidad,
+    "Servicios": c.servicios, "CP": (c.cps || []).join(", "),
+    "Tareas del sistema": (c.tareas || []).join(", "),
+    "Meses con Detallado": (c.meses || []).map(fmtMes).join(", "),
+  }));
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(hoja);
+  ws["!cols"] = [16, 38, 16, 50, 40, 18, 40, 26, 12, 7, 22, 10, 7, 13, 12, 10, 20, 18, 34].map(w => ({ wch: w }));
+  ws["!autofilter"] = { ref: ws["!ref"] };
+  XLSX.utils.book_append_sheet(wb, ws, "Catálogo de rutas");
+  const ayuda = [
+    ["Cómo se obtiene el nombre"],
+    ["Se usa el GPS de cada servicio del Detallado:"],
+    ["• Localidad: se busca en el catálogo oficial de localidades de INEGI en qué localidad cae cada servicio."],
+    ["• Colonia: las direcciones que sí traen la colonia (COL, FRACC, EJ, BARRIO…) de TODOS los Detallados sirven de referencia;"],
+    ["  cada servicio toma la colonia de sus vecinos más cercanos (a menos de 200 m)."],
+    ["• En ciudad el nombre son las colonias principales; en rural, las localidades. 'Abarca' dice qué % de servicios cae en cada una."],
+    ["• 'Confianza': Alta = el nombre cubre 70 % o más de los servicios; Baja = revisar."],
+    [""],
+    ["Cómo corregir un nombre"],
+    ["1. En la hoja 'Catálogo de rutas' corrige la columna 'Colonia o localidad' (ej. 13DU07A01134 → Fracc. Praderas del Río)."],
+    ["2. Guarda este archivo como  backend\\ml_rutas\\catalogos\\nombres_rutas.xlsx"],
+    ["3. Corre  python generar_productividad.py  (o espera al entrenamiento automático): tu nombre manda sobre el automático."],
+  ];
+  const wa = XLSX.utils.aoa_to_sheet(ayuda); wa["!cols"] = [{ wch: 120 }];
+  XLSX.utils.book_append_sheet(wb, wa, "Cómo corregir");
+  XLSX.writeFile(wb, `Catalogo_rutas_colonias_${F.zona || "todas"}${F.pob ? "_" + F.pob.replace(/\s+/g, "_") : ""}_${fechaLocal(new Date())}.xlsx`);
+});
+
+$("btnCatPdf").addEventListener("click", () => {
+  const F = catalogoFiltrado(); if (!F) return;
+  if (!window.jspdf) { alert("No se pudo cargar la librería de PDF (revisa tu conexión a internet)."); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF("landscape", "mm", "a4");
+  const PW = 297, PH = 210, M = 12;
+  const C_DARK = [31, 91, 81], C_GRAY = [100, 116, 139], C_TEXT = [30, 41, 59], C_LINE = [226, 232, 240], C_SOFT = [238, 246, 243];
+  const clean = s => String(s == null ? "" : s).replace(/[–—]/g, "-").replace(/[“”]/g, '"').replace(/·/g, "-")
+    .replace(/[^\x20-\x7E -ÿ]/g, "").replace(/\s+/g, " ").trim();
+  const cols = [
+    { t: "Ruta de Cuenta", w: 30, v: c => c.ruta_cuenta, b: true },
+    { t: "Colonia o localidad", w: 70, v: c => c.colonia || "-", b: true },
+    { t: "Abarca (% de servicios)", w: 58, v: c => abarca(c) },
+    { t: "Ruta", w: 15, v: c => c.ruta_tablero },
+    { t: "Poblacion", w: 22, v: c => pobTxt(c.poblacion) },
+    { t: "Periodicidad", w: 21, v: c => c.periodicidad },
+    { t: "Servicios", w: 17, v: c => String(c.servicios || "") },
+    { t: "CP", w: 15, v: c => (c.cps || [])[0] || "" },
+    { t: "Confianza", w: 25, v: c => confianzaColonia(c) },
+  ];
+  const ag = F.zona ? F.zona + (AGENCIAS[F.zona] ? " " + AGENCIAS[F.zona] : "") : "Todas las agencias";
+  let y = 0, page = 1;
+  const head = () => {
+    doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(...C_GRAY);
+    doc.text(clean("CFE - Catalogo de rutas con colonia o localidad"), M, 9);
+    doc.text(clean(`Pagina ${page}`), PW - M, 9, { align: "right" });
+    doc.setDrawColor(...C_LINE); doc.setLineWidth(0.3); doc.line(M, 11, PW - M, 11);
+    y = 15;
+  };
+  const thead = () => {
+    doc.setFillColor(...C_DARK); doc.rect(M, y, PW - 2 * M, 7, "F");
+    doc.setFont("helvetica", "bold"); doc.setFontSize(8); doc.setTextColor(255, 255, 255);
+    let x = M + 2; cols.forEach(c => { doc.text(clean(c.t), x, y + 4.8); x += c.w; });
+    y += 7;
+  };
+  head();
+  doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.setTextColor(...C_DARK);
+  doc.text(clean("Catalogo de rutas con colonia o localidad"), M, y + 5);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(...C_GRAY);
+  doc.text(clean(`${ag}${F.pob ? " - " + pobTxt(F.pob) : ""} - ${F.rows.length} rutas de Cuenta - ${fechaLocal(new Date())}`), M, y + 11);
+  doc.setFontSize(7.5);
+  doc.text(clean("El nombre se obtiene del GPS de los servicios (localidades de INEGI y colonias de los vecinos). 'Baja (revisar)': el nombre cubre pocos servicios; se puede corregir en catalogos/nombres_rutas.xlsx."), M, y + 16);
+  y += 21;
+  thead();
+  F.rows.forEach((c, i) => {
+    doc.setFontSize(8);
+    const lines = cols.map(col => doc.splitTextToSize(clean(col.v(c)), col.w - 3));
+    const h = Math.max(6, 3.6 * Math.max(...lines.map(l => l.length)) + 2.4);
+    if (y + h > PH - 10) { doc.addPage(); page++; head(); thead(); }
+    if (i % 2 === 0) { doc.setFillColor(...C_SOFT); doc.rect(M, y, PW - 2 * M, h, "F"); }
+    let x = M + 2;
+    cols.forEach((col, k) => {
+      const conf = col.t === "Confianza" ? confianzaColonia(c) : "";
+      doc.setFont("helvetica", col.b ? "bold" : "normal");
+      if (conf.startsWith("Baja") || conf === "Sin dato") doc.setTextColor(180, 83, 9);
+      else if (col.b && k === 0) doc.setTextColor(...C_DARK);
+      else doc.setTextColor(...C_TEXT);
+      doc.text(lines[k], x, y + 4.2);
+      x += col.w;
+    });
+    y += h;
+  });
+  doc.save(`Catalogo_rutas_colonias_${F.zona || "todas"}${F.pob ? "_" + F.pob.replace(/\s+/g, "_") : ""}_${fechaLocal(new Date())}.pdf`);
+});
+
+/* Botón "Exportar" con menú (mismo comportamiento que en el optimizador) */
+(function setupExportMenu() {
+  const toggle = $("btnExportMenu"), menu = $("exportMenu");
+  if (!toggle || !menu) return;
+  const open = v => { menu.hidden = !v; toggle.setAttribute("aria-expanded", v ? "true" : "false"); toggle.classList.toggle("is-open", v); };
+  toggle.addEventListener("click", e => { e.stopPropagation(); open(menu.hidden); });
+  menu.querySelectorAll(".export-item").forEach(it => it.addEventListener("click", () => setTimeout(() => open(false), 0)));
+  document.addEventListener("click", e => { if (!menu.hidden && !menu.contains(e.target) && e.target !== toggle) open(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !menu.hidden) { open(false); toggle.focus(); } });
+})();
 
 /* =================== Inicio =================== */
 cargarJSON("productividad.json");
+
+/* =================== Tema claro / oscuro =================== */
+(function () {
+  const KEY = "cfe_dash_tema";
+  const aplicar = t => { if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme"); };
+  try { aplicar(localStorage.getItem(KEY)); } catch (e) {}
+  const b = $("btnTema");
+  if (b) b.addEventListener("click", () => {
+    const actual = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const nuevo = actual === "dark" ? "light" : "dark";
+    aplicar(nuevo);
+    try { localStorage.setItem(KEY, nuevo); } catch (e) {}
+    if (DATA) filtrarYRender();
+  });
+})();
 </script>
 </body>
 </html>

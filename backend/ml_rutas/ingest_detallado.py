@@ -10,7 +10,9 @@ Mejoras v2:
 
 Uso:
   python ingest_detallado.py
-      → lee directo de G:\Mi unidad\CFE_Valles_Detallados (valles/mensuales/santos/Tamazunchale)
+      → lee directo de G:\Mi unidad\CFE_Valles_Detallados\Comercial (valles/mensuales/santos/Tamazunchale/…)
+        Solo abre los Detallados nuevos o cambiados; los demás salen del registro (cache_archivos.py).
+        CFE_SIN_CACHE=1 obliga a releer todo.
   python ingest_detallado.py --local
       → usa ml_rutas/historial (legado)
   python ingest_detallado.py --input "D:\otra\carpeta"
@@ -22,6 +24,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import pickle
 import re
 from pathlib import Path
 from datetime import datetime
@@ -218,6 +222,10 @@ def _normalize_detallado_df(df: pd.DataFrame, path: Path) -> pd.DataFrame:
             rename[c] = "Captura"
         elif cl == "cuenta":
             rename[c] = "Cuenta"
+        elif cl == "cve":
+            rename[c] = "Cve"      # fotovoltaicos: 1 = consumo de la red, 2 = producción del cliente
+        elif cl == "ftv":
+            rename[c] = "FTV"
     df = df.rename(columns=rename)
 
     # Algunos Detallados traen el encabezado de la latitud VACÍO (columna sin nombre justo antes
@@ -244,6 +252,9 @@ def _normalize_detallado_df(df: pd.DataFrame, path: Path) -> pd.DataFrame:
             f"   ⚠️ {path.name}: {lossy} RPU vienen en notación científica (p.ej. 9.43011E+11); "
             "ya perdieron dígitos. Descarga el Detallado de nuevo sin abrirlo/guardarlo en Excel."
         )
+    if "Cve" in df.columns:
+        # 1 = consumo, 2 = producción (fotovoltaico), '4 | Directa' = demanda, 5 = otro registro
+        df["Cve"] = pd.to_numeric(df["Cve"].astype(str).str.extract(r"^\s*(\d+)")[0], errors="coerce")
     if "Cuenta" in df.columns:
         df["Cuenta"] = df["Cuenta"].astype(str).str.strip().str.upper().str.replace(r"\.0$", "", regex=True)
 
@@ -268,6 +279,17 @@ def _normalize_detallado_df(df: pd.DataFrame, path: Path) -> pd.DataFrame:
     return df
 
 
+def _engines_disponibles() -> tuple:
+    try:
+        import python_calamine  # noqa: F401
+        return ("calamine", "openpyxl", "xlrd")
+    except Exception:
+        return ("openpyxl", "xlrd")
+
+
+_ENGINES = _engines_disponibles()
+
+
 def load_detallado(path: Path) -> pd.DataFrame:
     """
     Soporta:
@@ -283,7 +305,8 @@ def load_detallado(path: Path) -> pd.DataFrame:
 
     # Excel real
     last_err: Optional[Exception] = None
-    for engine in ("openpyxl", "xlrd"):
+    # calamine (python-calamine) lee .xlsx ~10 veces más rápido que openpyxl; si no está instalado se usa openpyxl.
+    for engine in _ENGINES:
         try:
             header = 0
             try:
@@ -327,9 +350,27 @@ _CUENTA_RE = re.compile(r"^(\d{2})([A-Z]{2}\d)(\d)([A-Z])([A-Z0-9]{2})(\d{3})(\d
 from poblacion import AGENCIAS, DENS_URBANA, DENS_RURAL, poblacion_por_tipo, clasificar as _clasificar
 
 
+def solo_cve1(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Fotovoltaicos: el Detallado trae DOS renglones con el mismo Rpu, distinguidos por la columna Cve
+    (1 = consumo que entrega CFE, 2 = producción del cliente; las tarifas con varios registros traen
+    también 4 = demanda y 5). Comercial trabaja solo con el Cve 1:
+    se quitan los renglones Cve ≠ 1 de los Rpu que sí traen su Cve 1, sin importar el orden en que
+    vengan. Sin columna Cve (o sin Cve 2) regresa el mismo DataFrame.
+    """
+    if "Cve" not in df.columns or "Rpu" not in df.columns:
+        return df
+    cve = pd.to_numeric(df["Cve"], errors="coerce")
+    otro = cve.notna() & (cve != 1)
+    if not otro.any():
+        return df
+    con_cve1 = set(df.loc[cve == 1, "Rpu"])
+    return df[~(otro & df["Rpu"].isin(con_cve1))]
+
+
 def clasificar_poblacion(df: pd.DataFrame) -> Dict[str, Any]:
     """Urbana / media urbana / rural con la Cuenta + medidores por km² (ver poblacion.py)."""
-    u = df.drop_duplicates("Rpu") if "Rpu" in df.columns else df
+    u = solo_cve1(df).drop_duplicates("Rpu") if "Rpu" in df.columns else df
     cuentas = u["Cuenta"].tolist() if "Cuenta" in u.columns else []
     if "Latitud" in u.columns and "Longitud" in u.columns:
         lats = pd.to_numeric(u["Latitud"], errors="coerce").to_numpy(float)
@@ -369,6 +410,7 @@ def route_id_from_df(df: pd.DataFrame) -> Optional[Dict[str, str]]:
 
 
 def first_visits_by_time(df: pd.DataFrame) -> pd.DataFrame:
+    df = solo_cve1(df)   # fotovoltaicos: siempre el renglón Cve 1 (consumo de la red)
     if "FechaHora" not in df.columns:
         if "Orden" in df.columns:
             return df.sort_values("Orden").drop_duplicates("Rpu", keep="first")
@@ -378,22 +420,34 @@ def first_visits_by_time(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def compute_densities(lats: np.ndarray, lons: np.ndarray, radii=(50.0, 100.0)) -> Dict[str, np.ndarray]:
-    """Cuenta vecinos dentro de cada radio (excluyendo el propio punto)."""
+    """Cuenta vecinos dentro de cada radio (excluyendo el propio punto).
+    Vectorizado con numpy (misma fórmula haversine que haversine_m): antes era un doble ciclo
+    en Python que tardaba ~3 s por archivo; ahora son centésimas."""
+    lats = np.asarray(lats, dtype=float)
+    lons = np.asarray(lons, dtype=float)
     n = len(lats)
     out = {f"density_{int(r)}m": np.zeros(n, dtype=np.int32) for r in radii}
     if n == 0:
         return out
-    # O(n²) aceptable para rutas de ~1000-2000 puntos
-    for i in range(n):
-        if np.isnan(lats[i]) or np.isnan(lons[i]):
-            continue
-        for j in range(n):
-            if i == j or np.isnan(lats[j]) or np.isnan(lons[j]):
-                continue
-            d = haversine_m(lats[i], lons[i], lats[j], lons[j])
-            for r in radii:
-                if d <= r:
-                    out[f"density_{int(r)}m"][i] += 1
+    R = 6371008.8
+    ok = ~(np.isnan(lats) | np.isnan(lons))
+    idx = np.nonzero(ok)[0]
+    if len(idx) < 2:
+        return out
+    la = np.radians(lats[idx])
+    lo = np.radians(lons[idx])
+    cla = np.cos(la)
+    bloque = 512
+    for a in range(0, len(idx), bloque):
+        b = min(a + bloque, len(idx))
+        dphi = la[None, :] - la[a:b, None]
+        dl = lo[None, :] - lo[a:b, None]
+        h = np.sin(dphi / 2) ** 2 + cla[a:b, None] * cla[None, :] * np.sin(dl / 2) ** 2
+        d = R * 2 * np.arctan2(np.sqrt(h), np.sqrt(np.clip(1 - h, 0, None)))
+        rows = np.arange(a, b)
+        d[rows - a, rows] = np.inf          # sin contar el propio punto
+        for r in radii:
+            out[f"density_{int(r)}m"][idx[a:b]] = (d <= r).sum(axis=1).astype(np.int32)
     return out
 
 
@@ -558,6 +612,7 @@ def build_tramos(df: pd.DataFrame, tipo_ruta: str = "urbana") -> pd.DataFrame:
             "density_100m": d100,
             "lat": float(row["Latitud"]) if pd.notna(row.get("Latitud")) else None,
             "lon": float(row["Longitud"]) if pd.notna(row.get("Longitud")) else None,
+            "mes": row["FechaHora"].strftime("%Y-%m") if hasattr(row["FechaHora"], "strftime") else None,
         })
     return pd.DataFrame(rows)
 
@@ -603,6 +658,35 @@ def _cycle_extra(s: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _firma_ciclo(c: Dict[str, Any]) -> tuple:
+    """Identidad de un recorrido: mismo inicio, fin y número de servicios = mismo recorrido aunque el archivo
+    se llame distinto (p. ej. «Detallado2_…» y «Detallado_…», o 2001 y 2002 con el mismo contenido)."""
+    if not c.get("inicio") or not c.get("fin"):
+        return ("_src", c.get("source"))
+    return (str(c.get("inicio")), str(c.get("fin")), int(c.get("n_rpu") or 0))
+
+
+def quitar_ciclos_repetidos(resumen: Dict[str, Any]) -> int:
+    """Quita de rutas_resumen.json los ciclos que son el mismo recorrido repetido (archivo duplicado)."""
+    n = 0
+    for e in resumen.values():
+        cs = e.get("ciclos")
+        if not isinstance(cs, list):
+            continue
+        vistos, limpios = set(), []
+        for c in cs:
+            f = _firma_ciclo(c)
+            if f in vistos:
+                n += 1
+                continue
+            vistos.add(f)
+            limpios.append(c)
+        if len(limpios) != len(cs):
+            e["ciclos"] = limpios
+            e["n_archivos"] = len(limpios)
+    return n
+
+
 def merge_resumen(existing: Dict[str, Any], nuevo: Dict[str, Any]) -> Dict[str, Any]:
     """Acumula ciclos por tarea sin perder historial (útil cuando mueven servicios)."""
     if not existing:
@@ -639,9 +723,9 @@ def merge_resumen(existing: Dict[str, Any], nuevo: Dict[str, Any]) -> Dict[str, 
             "km_recorridos_aprox": existing.get("km_recorridos_aprox"),
         })
 
-    # evitar duplicar el mismo archivo fuente
+    # evitar duplicar el mismo archivo fuente, o el mismo recorrido subido con otro nombre
     src = nuevo.get("source")
-    if not any(c.get("source") == src for c in ciclos):
+    if not any(c.get("source") == src or _firma_ciclo(c) == _firma_ciclo(nuevo) for c in ciclos):
         ciclos.append({
             "source": src,
             "n_rpu": nuevo.get("n_rpu"),
@@ -697,7 +781,7 @@ def _gps_check(loaded) -> None:
             if "Latitud" not in df.columns or "Longitud" not in df.columns:
                 coords.append(None)
                 continue
-            d = df.dropna(subset=["Latitud", "Longitud"]).drop_duplicates("Rpu")
+            d = solo_cve1(df).dropna(subset=["Latitud", "Longitud"]).drop_duplicates("Rpu")
             coords.append(d.set_index(d["Rpu"].astype(str))[["Latitud", "Longitud"]])
         if sum(c is not None for c in coords) < 3:
             continue   # con 2 meses no se sabe cuál de los dos está mal
@@ -718,6 +802,28 @@ def _gps_check(loaded) -> None:
             s["gps_dudoso"] = bool(dev > GPS_DUDOSO_M)
 
 
+# ── Registro por archivo (procesamiento incremental) ─────────────────────────────────────────
+# Cada Detallado se procesa UNA vez: su resumen, sus tramos y las columnas que se usan después
+# (RPU, coordenadas, anomalía) se guardan comprimidos en el registro compartido (cache_archivos.py).
+# En las siguientes corridas solo se leen los archivos nuevos o modificados (nombre + tamaño + fecha);
+# los demás salen del registro en milisegundos y no se vuelven a bajar de Drive.
+import cache_archivos as _reg  # noqa: E402
+
+PASO_CACHE = "ingesta"
+CACHE_VER = 2
+_COLS_CACHE = ("Rpu", "Latitud", "Longitud", "Anomalia")
+
+
+def _cache_leer(path: Path):
+    ok, d = _reg.leer(PASO_CACHE, path, CACHE_VER)
+    return d if ok else None
+
+
+def _cache_guardar(path: Path, tipo: str, df: pd.DataFrame, s: Dict[str, Any], tr: pd.DataFrame) -> None:
+    dmin = df[[c for c in _COLS_CACHE if c in df.columns]].copy()
+    _reg.guardar(PASO_CACHE, path, {"tipo": tipo, "df": dmin, "s": s, "tr": tr}, CACHE_VER)
+
+
 def ingest_files(files: List[Path], rebuild: bool = False) -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, Any]]:
     resumen_path = STORE_DIR / "rutas_resumen.json"
     if resumen_path.exists() and not rebuild:
@@ -732,7 +838,16 @@ def ingest_files(files: List[Path], rebuild: bool = False) -> Tuple[Dict[str, An
 
     n_ok = 0
     n_fail = 0
-    for path in files:
+    n_cache = 0
+    import time as _time
+    t_ini = _time.time()
+    for i_arch, path in enumerate(files, 1):
+        c = _cache_leer(path)
+        if c is not None:
+            loaded.append((path, c["tipo"], c["df"], c["s"], c["tr"]))
+            n_ok += 1
+            n_cache += 1
+            continue
         tipo = detect_tipo_ruta(path)
         print(f"📥 Ingestando: {path.name}  [{tipo or 'tipo por tarea o Cuenta'}]")
         try:
@@ -760,10 +875,11 @@ def ingest_files(files: List[Path], rebuild: bool = False) -> Tuple[Dict[str, An
             tr["poblacion"] = s.get("poblacion") or ""
             # población del tramo según la Cuenta del medidor de llegada (rutas mixtas, p. ej. 4026)
             if "Cuenta" in df.columns:
-                cmap = df.drop_duplicates("Rpu").set_index("Rpu")["Cuenta"].astype(str)
+                cmap = solo_cve1(df).drop_duplicates("Rpu").set_index("Rpu")["Cuenta"].astype(str)
                 tp = tr["rpu_to"].map(cmap).str.upper().str.extract(_CUENTA_RE)[4]
                 tr["poblacion_tramo"] = tp.map(lambda t: poblacion_por_tipo(t) if isinstance(t, str) else "")
-        loaded.append((path, tipo, df, s, tr))
+        _cache_guardar(path, tipo, df, s, tr)
+        loaded.append((path, tipo, df[[c for c in _COLS_CACHE if c in df.columns]], s, tr))
         n_ok += 1
 
     # Revisión de GPS: el mismo medidor no se mueve entre meses. Si en un archivo la mayoría de los
@@ -771,7 +887,16 @@ def ingest_files(files: List[Path], rebuild: bool = False) -> Tuple[Dict[str, An
     # dudosas: el orden (por hora) sí sirve, pero sus distancias no se usan para entrenar.
     _gps_check(loaded)
 
+    # Archivos repetidos: el mismo recorrido subido dos veces con distinto nombre. Se usa solo el primero;
+    # si no, sus tramos entran dos veces al modelo (lo «aprende» doble y su examen sale mejor de lo real).
+    firmas: Dict[tuple, str] = {}
+    repetidos = []
     for path, tipo, df, s, tr in loaded:
+        f = (str(s.get("ruta_id") or s.get("tarea")),) + _firma_ciclo(s)
+        if f[1] != "_src" and f in firmas:
+            repetidos.append((path.name, firmas[f]))
+            continue
+        firmas[f] = path.name
         all_dfs.append(df)
         key = str(s.get("ruta_id") or s["tarea"])
         resumen[key] = merge_resumen(resumen.get(key, {}), s)
@@ -786,28 +911,102 @@ def ingest_files(files: List[Path], rebuild: bool = False) -> Tuple[Dict[str, An
         )
         if len(tr) and not s.get("gps_dudoso"):
             all_tramos.append(tr)
-    print(f"\n📊 Ingesta: {n_ok} ok | {n_fail} omitidos de {len(files)} archivos")
+    print(f"\n📊 Ingesta: {n_ok} ok ({n_ok - n_cache} leídos de Drive, {n_cache} ya procesados antes) | {n_fail} omitidos "
+          f"de {len(files)} archivos · {(_time.time() - t_ini) / 60:.1f} min")
+
+    if repetidos:
+        print(f"♻️ {len(repetidos)} archivo(s) repetidos (mismo recorrido con otro nombre); no se usan dos veces:")
+        for a, b in repetidos[:20]:
+            print(f"    {a}  =  {b}")
+    n_rep = quitar_ciclos_repetidos(resumen)
+    if n_rep:
+        print(f"♻️ Resumen de rutas: se quitaron {n_rep} ciclo(s) repetidos")
 
     tramos_df = pd.concat(all_tramos, ignore_index=True) if all_tramos else pd.DataFrame()
     anom = build_anom_index(all_dfs)
     return resumen, tramos_df, anom
 
 
-def save_all(resumen: Dict[str, Any], tramos: pd.DataFrame, anom: Dict[str, Any], rebuild: bool = False) -> None:
+# El modelo aprende solo de los últimos VENTANA_MESES meses de Detallados: así el archivo de tramos no crece sin
+# fin y el modelo refleja cómo se trabaja hoy. Se cuenta desde el mes MÁS NUEVO que haya (no desde hoy), para que
+# si un tiempo no llegan Detallados el modelo no se quede vacío. 0 = sin límite.
+VENTANA_MESES = int(os.environ.get("CFE_VENTANA_MESES", "12"))
+
+
+def recortar_ventana(tramos: pd.DataFrame) -> Tuple[pd.DataFrame, int]:
+    if VENTANA_MESES <= 0 or "mes" not in tramos.columns:
+        return tramos, 0
+    meses = pd.to_datetime(tramos["mes"], format="%Y-%m", errors="coerce")
+    if meses.notna().sum() == 0:
+        return tramos, 0
+    corte = meses.max() - pd.DateOffset(months=VENTANA_MESES - 1)
+    viejos = meses.notna() & (meses < corte)       # los tramos sin mes (ingestas viejas) se quedan
+    return tramos[~viejos].reset_index(drop=True), int(viejos.sum())
+
+
+def guardar_coords_rpu(tramos: pd.DataFrame) -> None:
+    """Coordenada típica de cada RPU (mediana de sus lecturas). El optimizador solo necesita esto del archivo de
+    tramos, así que se guarda aparte (unos MB) y el archivo grande ya no tiene que ir al servidor."""
+    try:
+        t = tramos[["rpu_to", "lat", "lon"]].dropna()
+        g = t.groupby(t["rpu_to"].astype(str))[["lat", "lon"]].median().round(6)
+        (STORE_DIR / "coords_rpu.json").write_text(
+            json.dumps({k: [float(r.lat), float(r.lon)] for k, r in g.iterrows()}, separators=(",", ":")),
+            encoding="utf-8")
+        print(f"💾 Coordenadas de {len(g)} RPU → {STORE_DIR / 'coords_rpu.json'}")
+        # fracción del tiempo que NO es pausa (la usa el optimizador; antes leía el archivo grande)
+        frac = {}
+        for perfil in ("urbana", "disperso"):
+            sub = tramos[tramos["tipo_ruta"] == "urbana"] if perfil == "urbana" else tramos[tramos["tipo_ruta"] != "urbana"]
+            d = pd.to_numeric(sub["delta_seg"], errors="coerce")
+            d = d[(d > 0) & d.notna()]
+            if len(d) > 500:
+                cap = 120.0 if perfil == "urbana" else 300.0
+                f = float(np.where(d <= cap, d, float(d.median())).sum() / d.sum())
+                frac[perfil] = round(min(0.98, max(0.70, f)), 4)
+        (STORE_DIR / "fraccion_sin_pausas.json").write_text(json.dumps(frac), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ No se guardaron las coordenadas por RPU: {e}")
+
+
+def quitar_tramos_repetidos(tramos: pd.DataFrame) -> pd.DataFrame:
+    """Quita filas repetidas comparando como texto normalizado (1328 = «1328», 4.0 = «4»), para que el tipo
+    con que se leyó cada parte no esconda los repetidos."""
+    if not len(tramos):
+        return tramos
+    def norm(col):
+        v = tramos[col].astype(str).str.strip()
+        num = pd.to_numeric(v, errors="coerce")
+        return v.where(num.isna(), num.round(4).astype(str)).replace({"nan": "", "None": ""})
+    clave = pd.DataFrame({c: norm(c) for c in tramos.columns})
+    return tramos[~clave.duplicated()].reset_index(drop=True)
+
+
+def save_all(resumen: Dict[str, Any], tramos: pd.DataFrame, anom: Dict[str, Any], rebuild: bool = False,
+             completo: bool = True) -> None:
     with open(STORE_DIR / "rutas_resumen.json", "w", encoding="utf-8") as f:
         json.dump(resumen, f, ensure_ascii=False, indent=2)
 
     if len(tramos):
         out = STORE_DIR / "tramos_features.csv"
-        if out.exists() and not rebuild:
-            old = pd.read_csv(out)
-            tramos = pd.concat([old, tramos], ignore_index=True)
-            tramos = tramos.drop_duplicates(
-                subset=["tarea", "rpu_from", "rpu_to", "delta_seg", "dist_m"],
-                keep="last",
-            )
+        # Con el registro de procesados, «tramos» ya trae TODOS los Detallados de la carpeta, así que se escribe
+        # completo y NO se pega al archivo anterior. Antes se pegaba y, como el archivo viejo se leía con números
+        # y el nuevo con texto, el quitar repetidos no los reconocía: cada corrida con datos nuevos duplicaba
+        # todo (el 2026-12-01 había 1.6 M de tramos y la mitad eran copia).
+        if out.exists() and not rebuild and not completo:
+            old = pd.read_csv(out, dtype=str)
+            tramos = pd.concat([old, tramos.astype(str).replace({"nan": None, "None": None})], ignore_index=True)
+        n_antes = len(tramos)
+        tramos = quitar_tramos_repetidos(tramos)
+        if n_antes - len(tramos):
+            print(f"♻️ Tramos repetidos quitados: {n_antes - len(tramos)}")
+        tramos, n_viejos = recortar_ventana(tramos)
+        if n_viejos:
+            print(f"🗓️ Ventana de {VENTANA_MESES} meses: se quitaron {n_viejos} tramos más viejos "
+                  f"(los Detallados siguen en Drive; con --rebuild se rehace todo).")
         tramos.to_csv(out, index=False)
         print(f"💾 Tramos ML: {len(tramos)} filas → {out}")
+        guardar_coords_rpu(tramos)
 
     with open(STORE_DIR / "anomalias.json", "w", encoding="utf-8") as f:
         json.dump(anom, f, ensure_ascii=False, indent=2)
@@ -860,9 +1059,14 @@ def main():
         print("  O bien: python ingest_detallado.py --input \"Ruta\\a\\carpeta\"")
         return
 
-    print(f"📄 {len(files)} archivo(s) a ingerir (sin copiar al proyecto)")
+    print(f"📄 {len(files)} archivo(s) en Drive (solo se leen los nuevos; sin copiar al proyecto)")
     resumen, tramos, anom = ingest_files(files, rebuild=bool(args.rebuild))
-    save_all(resumen, tramos, anom, rebuild=bool(args.rebuild))
+    if not args.file:
+        n = _reg.podar(PASO_CACHE, files)
+        if n:
+            print(f"🧹 Registro: {n} archivo(s) que ya no están en Drive se quitaron del registro")
+    # --file = un solo archivo: ahí sí se agrega al archivo de tramos existente
+    save_all(resumen, tramos, anom, rebuild=bool(args.rebuild), completo=not args.file)
     print("✅ Ingesta terminada")
 
 

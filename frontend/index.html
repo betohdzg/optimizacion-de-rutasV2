@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
     <title>Optimizador de Rutas CFE Valles</title>
-    <meta name="theme-color" content="#1F5B51">
+    <meta name="theme-color" content="#0F4A3E">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="icon-192.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -21,17 +21,25 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
-    <link rel="stylesheet" href="styles.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap">
+    <link rel="stylesheet" href="styles.css?v=14">
 </head>
 
 <body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-folder" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol><symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M22 12h-2M4 12H2M12 4V2M12 22v-2"/></symbol><symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol><symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol><symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8M16 17H8M10 9H8"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-nav" viewBox="0 0 24 24"><polygon points="3 11 22 2 13 21 11 13 3 11"/></symbol><symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-hash" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol><symbol id="i-car" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></symbol><symbol id="i-walk" viewBox="0 0 24 24"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></symbol><symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol><symbol id="i-building" viewBox="0 0 24 24"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4M10 10h4M10 14h4M10 18h4"/></symbol><symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/></symbol><symbol id="i-list" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/></symbol><symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></symbol><symbol id="i-map" viewBox="0 0 24 24"><path d="M14.1 6 9.9 4 3 7v13l6.9-3 4.2 2L21 16V3Z"/><path d="M9.9 4v13M14.1 6v13"/></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol><symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol><symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/></symbol><symbol id="i-sprout" viewBox="0 0 24 24"><path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/></symbol><symbol id="i-pointer" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v1M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol></svg>
     <div id="app">
         <aside class="panel" id="panel">
             <button type="button" id="btnTogglePanel" class="panel-toggle" aria-controls="panel" aria-expanded="true">✕ Ver mapa</button>
             <!-- Header Elegante -->
-            <div class="header">
-                <h1>Optimizador de Rutas CFE Valles</h1>
-                <small>Optimización inteligente de visitas a medidores • v1.3.8</small>
+            <div class="header hero-head">
+                <img class="hero-logo" src="logo-app.png" alt="Optimizador de rutas CFE">
+                <div class="hero-txt">
+                    <span class="hero-kicker">CFE Zona Valles · Área Comercial</span>
+                    <h1>Optimizador de Rutas</h1>
+                    <small>Optimización inteligente de visitas a medidores · v1.3.8</small>
+                </div>
             </div>
             <div class="cfe-agency-card" id="agencySelectors">
                 <div class="cfe-agency-card__title">
@@ -50,7 +58,7 @@
                 </div>
                 <div class="cfe-agency-card__foot">
                     <div class="cfe-agency-card__footer" id="agencyLabel">—</div>
-                    <button type="button" id="btnVerProductividad" class="cfe-prod-btn" title="Abre el dashboard de productividad de la agencia elegida">📊 Ver Productividad</button>
+                    <button type="button" id="btnVerProductividad" class="cfe-prod-btn" title="Abre el dashboard de productividad de la agencia elegida"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg> Ver productividad</button>
                 </div>
             </div>
             <!-- Carga de Archivo -->
@@ -58,8 +66,8 @@
                 <div class="uploader">
                     <input type="file" id="fileInput" style="display:none" accept=".csv,.xlsx,.xls">
                     <div class="row upload-actions">
-                        <button class="btn" onclick="document.getElementById('fileInput').click()">📂 Seleccionar archivo</button>
-                        <button class="btn field-btn" id="btnOpenField" type="button" title="Abre una ruta guardada con 'Ruta para campo' (no necesita el servidor)">📲 Abrir ruta guardada</button>
+                        <button class="btn" onclick="document.getElementById('fileInput').click()"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg> Seleccionar archivo</button>
+                        <button class="btn field-btn" id="btnOpenField" type="button" title="Abre una ruta guardada con 'Ruta para campo' (no necesita el servidor)"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg> Abrir ruta guardada</button>
                         <input type="file" id="fieldFileInput" accept=".json,application/json" hidden>
                     </div>
                     <button class="btn field-last" id="btnLastField" type="button" hidden>↩ Reabrir última ruta</button>
@@ -72,8 +80,8 @@
                     </details>
                     <div id="poblacionInfo" class="pob-info" style="display:none"></div>
                     <div class="row">
-                        <button id="btnClearMap" class="btn">🗑 Limpiar Mapa</button>
-                        <button id="btnResetView" class="btn">🔍 Enfocar Vista</button>
+                        <button id="btnClearMap" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg> Limpiar mapa</button>
+                        <button id="btnResetView" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-focus"/></svg> Enfocar vista</button>
                     </div>
                 </div>
             </div>
@@ -87,12 +95,12 @@
 
                 <div class="ap-search">
                     <div class="ap-field">
-                        <span class="ap-ico" aria-hidden="true">🔍</span>
+                        <span class="ap-ico" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></span>
                         <input type="search" id="q" placeholder="RPU, nombre o dirección" />
                         <button id="btnClear" class="ap-btn" title="Limpiar búsqueda" aria-label="Limpiar búsqueda">✕</button>
                     </div>
                     <div class="ap-field">
-                        <span class="ap-ico" aria-hidden="true">#</span>
+                        <span class="ap-ico" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-hash"/></svg></span>
                         <input type="search" id="qMedidor" placeholder="Código de medidor" />
                         <button id="btnMedidorGo" class="ap-btn ap-go" title="Ir al medidor">Ir</button>
                     </div>
@@ -145,42 +153,42 @@
                 </div>
 
                 <div class="row" style="margin-top:12px;">
-                    <button id="btnBuildTrips" class="btn primary">🚀 Generar viajes (OSRM)</button>
+                    <button id="btnBuildTrips" class="btn primary"><svg class="ico" aria-hidden="true"><use href="#i-route"/></svg> Generar viajes (OSRM)</button>
                     <!-- Exportar: un solo botón con menú -->
                     <div class="export-wrap" id="exportWrap">
                         <button id="btnExportMenu" class="btn export-toggle" type="button" disabled
                             aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">
-                            📤 Exportar <span class="export-caret" aria-hidden="true">▾</span>
+                            <svg class="ico" aria-hidden="true"><use href="#i-upload"/></svg> Exportar <span class="export-caret" aria-hidden="true">▾</span>
                         </button>
                         <div class="export-menu" id="exportMenu" role="menu" hidden>
                             <button id="btnExportTripsCSV" class="export-item" role="menuitem" disabled>
-                                <span class="ei-ico">📥</span>
+                                <span class="ei-ico"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg></span>
                                 <span class="ei-txt"><b>Itinerario en CSV</b><small>Para Excel: orden, RPU, dirección y tiempos</small></span>
                             </button>
                             <button id="btnExportPDF" class="export-item" role="menuitem" disabled>
-                                <span class="ei-ico">📄</span>
+                                <span class="ei-ico"><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg></span>
                                 <span class="ei-txt"><b>Itinerario en PDF</b><small>Lista de visitas para imprimir</small></span>
                             </button>
                             <button id="btnReportPDF" class="export-item" role="menuitem" disabled>
-                                <span class="ei-ico">📊</span>
+                                <span class="ei-ico"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg></span>
                                 <span class="ei-txt"><b>Reporte de resultados (PDF)</b><small>Resumen, croquis y cómo se eligió la ruta</small></span>
                             </button>
                             <button id="btnSaveField" class="export-item" role="menuitem" disabled>
-                                <span class="ei-ico">📲</span>
+                                <span class="ei-ico"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg></span>
                                 <span class="ei-txt"><b>Ruta para campo (teléfono)</b><small>Archivo para abrir la ruta y navegar sin el servidor</small></span>
                             </button>
                             <button id="btnExportTripsGJ" class="export-item" role="menuitem" disabled>
-                                <span class="ei-ico">📍</span>
+                                <span class="ei-ico"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg></span>
                                 <span class="ei-txt"><b>GeoJSON</b><small>Para mapas (QGIS, Google Earth)</small></span>
                             </button>
                         </div>
                     </div>
-                    <button id="btnStartGPSNavigation" class="btn" disabled>📍 Iniciar Navegación GPS</button>
+                    <button id="btnStartGPSNavigation" class="btn" disabled><svg class="ico" aria-hidden="true"><use href="#i-nav"/></svg> Iniciar navegación GPS</button>
 
                     <!-- Detalles de la ruta: una tarjeta con pestañas -->
                     <section class="route-details is-collapsed" id="routeDetails" hidden>
                         <button type="button" class="rd-head" id="rdToggle" aria-expanded="false" aria-controls="rdContent">
-                            <span><span aria-hidden="true">📊</span> Detalles de la ruta</span>
+                            <span><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg> Detalles de la ruta</span>
                             <span class="rd-sub" id="rdSub"></span>
                             <span class="rd-chevron" aria-hidden="true">▾</span>
                         </button>
@@ -200,7 +208,7 @@
                     <div id="parkingPanel" style="display:none;"></div>
 
                     <details class="adv">
-                        <summary>⚙️ Opciones Avanzadas</summary>
+                        <summary><svg class="ico" aria-hidden="true"><use href="#i-sliders"/></svg> Opciones avanzadas</summary>
                         <div class="kv" style="margin-top:12px;">
                             <div><label for="concurrency">Concurrencia OSRM</label></div>
                             <input id="concurrency" type="number" min="1" max="16" value="8">
@@ -250,57 +258,60 @@
         <main id="map"></main>
         <!-- Celular: acciones grandes al alcance del pulgar -->
         <nav class="m-actions" id="mobileActions" aria-label="Acciones rápidas">
-            <button type="button" class="m-act" id="mActPanel" aria-label="Opciones"><span aria-hidden="true">☰</span><span class="lbl"> Opciones</span></button>
-            <button type="button" class="m-act primary" id="mActBuild" disabled>🚀 Generar ruta</button>
-            <button type="button" class="m-act" id="mActNav" disabled>📍 Navegar</button>
+            <button type="button" class="m-act" id="mActPanel" aria-label="Opciones"><svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg><span class="lbl"> Opciones</span></button>
+            <button type="button" class="m-act primary" id="mActBuild" disabled><svg class="ico" aria-hidden="true"><use href="#i-route"/></svg> Generar ruta</button>
+            <button type="button" class="m-act" id="mActNav" disabled><svg class="ico" aria-hidden="true"><use href="#i-nav"/></svg> Navegar</button>
         </nav>
     </div>
 
-    <!-- ==================== NAVEGACIÓN GPS (estilo Maps/Uber) ==================== -->
+    <!-- ==================== NAVEGACIÓN GPS (mapa claro + tarjetas flotantes) ==================== -->
     <div id="navigationScreen">
-        <header class="gmaps-top">
-            <button type="button" class="gmaps-close" onclick="stopGPSNavigation()" title="Cerrar">✕</button>
-            <div class="gmaps-top-info">
-                <span id="navETA">—</span>
-                <span class="gmaps-dot">·</span>
-                <span id="navDistanceTop">—</span>
-                <span class="gmaps-dot">·</span>
-                <span id="navCurrent">Día 1</span>
-            </div>
-            <select id="navDaySelect" class="gmaps-day" title="Día"></select>
-        </header>
-
         <!-- IMPORTANTE: id=mapNav Y class=gmaps-map -->
         <div id="mapNav" class="gmaps-map"></div>
 
-        <div class="gmaps-sheet">
-            <div class="gmaps-handle"></div>
+        <header class="gmaps-top">
+            <button type="button" class="gmaps-close" onclick="stopGPSNavigation()" title="Cerrar navegación" aria-label="Cerrar navegación"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            <div class="gmaps-top-info">
+                <span class="gmaps-chip"><span id="navETA">—</span></span>
+                <span class="gmaps-chip"><span id="navDistanceTop">—</span></span>
+                <span class="gmaps-chip is-day"><span id="navCurrent">Día 1</span></span>
+            </div>
+            <label class="gmaps-day-wrap" title="Cambiar día">
+                <select id="navDaySelect" class="gmaps-day" aria-label="Día"></select>
+            </label>
+        </header>
 
+        <div class="gmaps-panel">
             <div class="gmaps-maneuver">
-                <div class="gmaps-icon" id="navModeIcon">⬆</div>
+                <div class="gmaps-icon" id="navModeIcon"><svg class="ico" aria-hidden="true"><use href="#i-car"/></svg></div>
                 <div class="gmaps-maneuver-text">
                     <div class="gmaps-dist" id="navDistance">—</div>
                     <div class="gmaps-instr" id="navInstruction">Generando indicaciones…</div>
                 </div>
             </div>
 
-            <div class="gmaps-dest">
-                <div class="gmaps-dest-label">Siguiente calle</div>
-                <div class="gmaps-rpu" id="navRpu">—</div>
-                <div class="gmaps-addr" id="navAddress">—</div>
-            </div>
+            <div class="gmaps-sheet">
+                <button type="button" class="gmaps-handle" aria-label="Mostrar u ocultar panel"></button>
 
-            <div class="gmaps-progress">
-                Paso <strong id="stepCounter">1</strong> de <strong id="totalSteps">1</strong>
-            </div>
+                <div class="gmaps-dest">
+                    <div class="gmaps-dest-label">Siguiente calle</div>
+                    <div class="gmaps-rpu" id="navRpu">—</div>
+                    <div class="gmaps-addr" id="navAddress">—</div>
+                </div>
 
-            <div class="gmaps-actions">
-                <button type="button" id="btnPrevStep" class="gmaps-btn ghost">Calle anterior</button>
-                <button type="button" id="btnNextStep" class="gmaps-btn solid">Siguiente calle</button>
+                <div class="gmaps-progress">
+                    <div class="gmaps-bar"><i id="navBar"></i></div>
+                    <div class="gmaps-progress-txt">Paso <strong id="stepCounter">1</strong> de <strong id="totalSteps">1</strong></div>
+                </div>
+
+                <div class="gmaps-actions">
+                    <button type="button" id="btnPrevStep" class="gmaps-btn ghost"><svg class="ico" aria-hidden="true"><use href="#i-chev-l"/></svg><span>Calle anterior</span></button>
+                    <button type="button" id="btnNextStep" class="gmaps-btn solid"><span>Siguiente calle</span><svg class="ico" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
+                </div>
             </div>
         </div>
     </div>
-    <script src="script.js"></script>
+    <script src="script.js?v=14"></script>
 </body>
 
 </html>

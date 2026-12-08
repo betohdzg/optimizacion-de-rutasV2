@@ -5,8 +5,7 @@ CFE Valles — Entrena DOS modelos Random Forest de tiempos entre RPU:
   1) urbana   → models/time_rf_urbana.pkl
   2) disperso → models/time_rf_disperso.pkl   (mensual + rural)
 
-También guarda un modelo legado time_rf_model.pkl (= urbana si existe,
-si no disperso) para no romper versiones viejas del backend.
+Solo aprende de los últimos 12 meses de Detallados (CFE_VENTANA_MESES) y guarda los modelos comprimidos.
 
 Uso:
   python train_time_model.py
@@ -168,7 +167,8 @@ def _train_one(
     }
 
     pkl_path = MODELS_DIR / cfg["pkl"]
-    joblib.dump(model, pkl_path)
+    # comprimido: pesa varias veces menos en disco y al publicar; en memoria ocupa lo mismo
+    joblib.dump(model, pkl_path, compress=3)
     with open(MODELS_DIR / cfg["metrics"], "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2, ensure_ascii=False)
 
@@ -213,6 +213,23 @@ def main() -> None:
 
     df = _ensure_features(df)
 
+    # Seguro contra basura: un tramo idéntico (mismo recorrido, mismos medidores, mismo tiempo) cuenta una vez.
+    # Repetido, el modelo lo aprende doble y además puede caer en el examen, y la calificación sale inflada.
+    n0 = len(df)
+    df = df.drop_duplicates().reset_index(drop=True)
+    if n0 - len(df):
+        print(f"♻️ {n0 - len(df)} tramos repetidos ignorados ({len(df)} únicos de {n0})")
+
+    # Solo los últimos VENTANA_MESES meses (mismo criterio que la ingesta)
+    try:
+        from ingest_detallado import recortar_ventana, VENTANA_MESES
+        df, n_viejos = recortar_ventana(df)
+        if "mes" in df.columns and df["mes"].notna().any():
+            print(f"🗓️ Entrenando con {df['mes'].dropna().min()} a {df['mes'].dropna().max()} "
+                  f"(ventana de {VENTANA_MESES} meses; {n_viejos} tramos más viejos fuera)")
+    except Exception as e:  # noqa: BLE001
+        print(f"(ventana de meses omitida: {e})")
+
     print("Distribución tipo_ruta en tramos:")
     print(df["tipo_ruta"].value_counts(dropna=False).to_string())
 
@@ -233,21 +250,24 @@ def main() -> None:
         print("\n❌ No se entrenó ningún modelo. Revisa tipo_ruta en el CSV y cantidad de Detallados.")
         return
 
-    # Legado: time_rf_model.pkl = urbana preferente (compat main/inference viejos)
+    # Legado: antes se guardaba time_rf_model.pkl = copia del urbano (166 MB más en disco y en memoria).
+    # Ya no se usa: el optimizador carga urbana/disperso. Se borra la copia vieja si existe.
     legacy_name = "urbana" if "urbana" in models_ok else next(iter(models_ok))
-    joblib.dump(models_ok[legacy_name], MODELS_DIR / "time_rf_model.pkl")
+    try:
+        (MODELS_DIR / "time_rf_model.pkl").unlink()
+    except OSError:
+        pass
     with open(MODELS_DIR / "time_metrics.json", "w", encoding="utf-8") as f:
         json.dump(trained[legacy_name], f, indent=2, ensure_ascii=False)
 
     summary = {
         "trained_at": datetime.now().isoformat(sep=" ", timespec="seconds"),
-        "profiles": trained,  
-        "legacy_model": legacy_name, 
+        "profiles": trained,
+        "legacy_model": legacy_name,
         "files": {
             "urbana": "time_rf_urbana.pkl",
             "disperso": "time_rf_disperso.pkl",
             "features": "time_feature_columns.pkl",
-            "legacy": "time_rf_model.pkl",
         },
     }
     with open(MODELS_DIR / "time_models_summary.json", "w", encoding="utf-8") as f:
@@ -258,7 +278,6 @@ def main() -> None:
         print(
             f"  {name}: n={m['n_samples']} | MAE={m['mae_seg']}s | R²={m['r2']}"
         )
-    print(f"  Legado time_rf_model.pkl ← {legacy_name}")
     print("Listo. Reinicia el backend para cargar los modelos nuevos.")
 
 

@@ -37,7 +37,8 @@ FRONT = ROOT / "frontend"
 
 EXCLUIR_DIRS = {"historial", "__pycache__", "models_respaldo", ".git", "node_modules", ".venv", "venv"}
 EXCLUIR_NOMBRES = re.compile(r"(?i)(^ngrok|\.env$|\.log$|_log\.txt$|sync_log|drive_manifest|\.entrenando\.lock|\.bak$|\.xlsx?$|\.xls\.xlsx$|^ultimo_entrenamiento)")
-STORE_ARCHIVOS = ("rutas_resumen.json", "anomalias.json", "anomalias_reincidentes.json", "tramos_features.csv",
+STORE_ARCHIVOS = ("rutas_resumen.json", "anomalias.json", "anomalias_reincidentes.json", "coords_rpu.json",
+                  "fraccion_sin_pausas.json",
                   "mejores_recorridos.json", "atajos.json")
 PAQUETES = ["fastapi", "uvicorn", "requests", "ortools", "pydantic", "pandas", "numpy", "scikit-learn",
             "joblib", "openpyxl", "xlrd", "lxml", "beautifulsoup4", "scipy"]
@@ -147,6 +148,10 @@ def seudonimizar_paquete(pk: Path, sd: Seudo) -> None:
     for f, d in datos.items():                # 2a pasada: nombres dentro de textos
         txt = sd.texto_libre(json.dumps(d, ensure_ascii=False))
         f.write_text(txt, encoding="utf-8")
+    c = store / "coords_rpu.json"
+    if c.exists():                            # RPU → coordenada: el RPU va seudonimizado
+        d = json.loads(c.read_text(encoding="utf-8"))
+        c.write_text(json.dumps({sd.rpu(k): v for k, v in d.items()}, separators=(",", ":")), encoding="utf-8")
     t = store / "tramos_features.csv"
     if t.exists():
         tmp = t.with_suffix(".tmp")

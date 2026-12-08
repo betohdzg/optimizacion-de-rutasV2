@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from paths_config import STORE_DIR, collect_detallado_files, resolve_detallados_root  # noqa: E402
 from ingest_detallado import load_detallado, first_visits_by_time, route_id_from_df  # noqa: E402
 from calles import _parse_address, _canonical_keys  # noqa: E402
+import cache_archivos as _reg  # noqa: E402  registro de Detallados ya procesados
 
 MIN_D_M = 25.0         # más cerca que esto no importa (es la misma esquina)
 MAX_D_M = 300.0        # más lejos ya no es un atajo, es un traslado
@@ -133,13 +134,15 @@ def main() -> int:
     agg = defaultdict(lambda: defaultdict(list))
     for f in files:
         try:
-            rid, obs = atajos_de_archivo(f)
+            rid, obs = _reg.por_archivo("atajos", f, atajos_de_archivo, ver=1)
         except Exception as e:
             print(f"   ⚠️ {f.name}: {e}")
             continue
         for o in obs:
             par = tuple(sorted((o["calle_a"], o["calle_b"])))
             agg[rid][par].append(o)
+    print(f"   {_reg.resumen('atajos')}")
+    _reg.podar("atajos", files)
     rutas = {}
     total = 0
     for rid, pares in agg.items():

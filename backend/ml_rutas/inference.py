@@ -93,7 +93,7 @@ class CFERouteIntelligence:
 
         # Legado (compat)
         mp = self.models / "time_rf_model.pkl"
-        if mp.exists():
+        if mp.exists() and self.model_urbana is None and self.model_disperso is None:
             try:
                 self.model = joblib.load(mp)
             except Exception as e:
@@ -392,6 +392,11 @@ class CFERouteIntelligence:
             return self._ref_coords
         self._ref_coords = {}
         try:
+            pj = self.store / "coords_rpu.json"
+            if pj.exists():
+                self._ref_coords = {k: (float(v[0]), float(v[1])) for k, v in
+                                    json.loads(pj.read_text(encoding="utf-8")).items()}
+                return self._ref_coords
             import pandas as pd
             p = self.store / "tramos_features.csv"
             if p.exists():

@@ -50,7 +50,7 @@ import argparse
 import json
 import re
 import shutil
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -61,6 +61,30 @@ try:  # mismo lector y clasificador que la ingesta del modelo
     from ingest_detallado import load_detallado as _load_detallado
 except Exception:  # pragma: no cover
     _load_detallado = None
+try:  # fotovoltaicos: quedarse con el renglón Cve 1 (consumo de la red), no con el Cve 2 (producción)
+    from ingest_detallado import solo_cve1
+except Exception:  # pragma: no cover
+    def solo_cve1(df):
+        if "Cve" not in df.columns or "Rpu" not in df.columns:
+            return df
+        cve = pd.to_numeric(df["Cve"], errors="coerce")
+        otro = cve.notna() & (cve != 1)
+        return df[~(otro & df["Rpu"].isin(set(df.loc[cve == 1, "Rpu"])))] if otro.any() else df
+try:
+    from colonias import colonias_de, resumen_colonias, colonia_de_direccion
+except Exception:  # pragma: no cover
+    def colonias_de(_d):
+        return Counter(), Counter(), 0
+
+    def colonia_de_direccion(_a):
+        return ""
+
+    def resumen_colonias(_c, _p, _n):
+        return {"colonia": "", "colonias": [], "pct_con_colonia": 0.0, "cps": []}
+try:
+    import ubicacion as _ubicacion
+except Exception:  # pragma: no cover
+    _ubicacion = None
 try:
     from poblacion import clasificar as _clasificar_poblacion, parse_cuenta as _parse_cuenta, AGENCIAS
 except Exception:  # pragma: no cover
@@ -87,6 +111,7 @@ PARADA_URBANA_MIN = 2.0      # hueco de 2 min o más entre lecturas = parada (mi
 PARADA_DISPERSO_MIN = 5.0    # en rural los traslados entre casas son largos: parada desde 5 min
 MIN_EFECTIVOS_MIN = 60.0     # menos que esto: archivo incompleto o ruta partida
 MIN_LECTURAS = 30
+MAX_PUNTOS_RUTA = 250        # puntos GPS por ruta de Cuenta y mes para ubicar la ruta (colonia / localidad)
 MAX_EFECTIVOS_MIN = 720.0    # más de 12 h efectivas: datos raros
 
 _GPS_POR_ARCHIVO: Optional[Dict[str, bool]] = None
@@ -253,7 +278,7 @@ def servicios_aislados(df: pd.DataFrame, disperso: bool) -> List[Dict[str, Any]]
         from sklearn.cluster import DBSCAN
         if not {"Latitud", "Longitud"} <= set(df.columns):
             return []
-        u = df.drop_duplicates("Rpu") if "Rpu" in df.columns else df
+        u = solo_cve1(df).drop_duplicates("Rpu") if "Rpu" in df.columns else df
         lat = pd.to_numeric(u["Latitud"], errors="coerce")
         lon = pd.to_numeric(u["Longitud"], errors="coerce")
         ok = lat.notna() & lon.notna() & (lat.abs() > 1) & (lon.abs() > 1)
@@ -299,6 +324,7 @@ def procesar_archivo(path: Path) -> Optional[Dict[str, Any]]:
     ruta = None
     zona_cuenta = None
     cuentas_grupo: Dict[str, int] = {}
+    _colonias_cuenta: Dict[str, Any] = {}
     if "Cuenta" in df.columns:
         ruta = ruta_dominante(df["Cuenta"])
         # "Grupo completo": las rutas de Cuenta (ciclo+agencia+localidad+ruta = 12 caracteres) que trae
@@ -307,6 +333,31 @@ def procesar_archivo(path: Path) -> Optional[Dict[str, Any]]:
         cc = cc[cc.str.match(r"^\d{2}DU\d{2}[A-Z]")]
         vc = cc.str[:12].value_counts()
         cuentas_grupo = {k: int(v) for k, v in vc[vc >= 2].items()}
+        # colonia / localidad de cada ruta de Cuenta, sacada de las direcciones (para el catálogo de rutas)
+        if "Direccion" in df.columns:
+            try:
+                cu = df["Cuenta"].astype(str).str.strip().str.upper().str.replace(r"\.0$", "", regex=True).str[:12]
+                lat_s = pd.to_numeric(df["Latitud"], errors="coerce") if "Latitud" in df.columns else None
+                lon_s = pd.to_numeric(df["Longitud"], errors="coerce") if "Longitud" in df.columns else None
+                for pref in cuentas_grupo:
+                    m = cu == pref
+                    cols, cps, n = colonias_de(df.loc[m, "Direccion"])
+                    pts, lab = [], []
+                    if lat_s is not None and lon_s is not None:
+                        sub = pd.DataFrame({"la": lat_s[m], "lo": lon_s[m], "d": df.loc[m, "Direccion"]}).dropna(subset=["la", "lo"])
+                        sub = sub[(sub.la.abs() > 1) & (sub.lo.abs() > 1)]
+                        sub = sub.drop_duplicates(subset=["la", "lo"])
+                        if len(sub) > MAX_PUNTOS_RUTA:
+                            pts = sub.sample(MAX_PUNTOS_RUTA, random_state=0)[["la", "lo"]].round(6).values.tolist()
+                        else:
+                            pts = sub[["la", "lo"]].round(6).values.tolist()
+                        for la, lo, d in sub.itertuples(index=False):
+                            c = colonia_de_direccion(d)
+                            if c:
+                                lab.append((round(la, 6), round(lo, 6), c))
+                    _colonias_cuenta[pref] = {"cols": dict(cols), "cps": dict(cps), "n": n, "pts": pts, "lab": lab}
+            except Exception:
+                pass
         # zona desde la cuenta más frecuente
         zonas_c = []
         for v in df["Cuenta"].dropna().head(50):
@@ -322,7 +373,7 @@ def procesar_archivo(path: Path) -> Optional[Dict[str, Any]]:
     pob: Dict[str, Any] = {}
     if _clasificar_poblacion is not None:
         try:
-            u = df.drop_duplicates("Rpu") if "Rpu" in df.columns else df
+            u = solo_cve1(df).drop_duplicates("Rpu") if "Rpu" in df.columns else df
             pob = _clasificar_poblacion(
                 u["Cuenta"].tolist() if "Cuenta" in u.columns else [],
                 u["Latitud"].to_numpy(float) if {"Latitud", "Longitud"} <= set(u.columns) else [],
@@ -416,6 +467,7 @@ def procesar_archivo(path: Path) -> Optional[Dict[str, Any]]:
         "ruta": ruta,               # explícito
         "tarea_mes": tarea_mes or "",  # tarea CFE de ese mes (ej. "1602")
         "cuentas_grupo": cuentas_grupo,
+        "_colonias_cuenta": _colonias_cuenta,   # se junta en "catalogo_rutas" y se quita del registro
         "ciclo": ciclo,
         "zona": zona,
         "agencia": AGENCIAS.get(zona, ""),
@@ -450,6 +502,23 @@ def procesar_archivo(path: Path) -> Optional[Dict[str, Any]]:
         "pct_jornada": round((minutos / META_MINUTOS) * 100, 1) if META_MINUTOS else 0,
         "source": path.name,
     }
+
+
+PROD_CACHE_VER = 1
+
+
+def procesar_archivo_cache(path: Path) -> Optional[Dict[str, Any]]:
+    """
+    procesar_archivo con registro: cada Detallado se abre una sola vez (ver cache_archivos.py).
+    Lo único que depende de OTROS archivos (GPS dudoso, lo marca la ingesta) se recalcula siempre.
+    """
+    import cache_archivos as _reg
+    reg = _reg.por_archivo("productividad", path, procesar_archivo, ver=PROD_CACHE_VER)
+    if reg:
+        g = gps_dudoso(path.name)
+        reg["gps_dudoso"] = g
+        reg["alertas"] = [a for a in (reg.get("alertas") or []) if a != "GPS dudoso"] + (["GPS dudoso"] if g else [])
+    return reg
 
 
 # ---------------------------------------------------------------------------
@@ -563,7 +632,7 @@ def optimizar_rutas(filas: List[Dict[str, Any]], files: List[Path]) -> Dict[str,
             if "Procesado" in d.columns:
                 p = d[d["Procesado"].astype(str).str.strip().str.upper() == "P"]
                 d = p if len(p) >= 10 else d
-            d = d.drop_duplicates("Rpu")
+            d = solo_cve1(d).drop_duplicates("Rpu")
             nodes = [
                 opt.Node(
                     id=j, lat=float(r["Latitud"]), lon=float(r["Longitud"]), rpu=str(r["Rpu"]),
@@ -701,7 +770,8 @@ def separar_tareas_que_comparten_ruta(filas: List[Dict[str, Any]]) -> int:
     - Sin catálogo: el sistema une solo los Detallados que comparten la mayoría de sus rutas de Cuenta
       (aunque la tarea cambie cada mes) y numera ciclo + consecutivo.
     - Cd. Valles (DU07A) no cambia: ruta de la Cuenta ("130"); solo si en un mismo mes ese número trae dos
-      tareas con distinta ruta de Cuenta principal (ej. 355 = 3526 y 3528) se separa y se nombra con su tarea.
+      grupos distintos (ej. la 161 de la cabecera y la 161 de la localidad 65) se separa: la de la cabecera
+      se queda "161" y la otra queda "161-65".
     """
     def cnt(r) -> Dict[str, int]:
         return r.get("cuentas_grupo") or {}
@@ -784,9 +854,29 @@ def separar_tareas_que_comparten_ruta(filas: List[Dict[str, Any]]) -> int:
                 por_mes.setdefault(r.get("periodo") or "", set()).add(principal(r))
         if not any(len(v) > 1 for v in por_mes.values()):
             continue
-        ult = {}
-        for r in sorted(rows, key=lambda x: x.get("periodo") or ""):
-            ult[principal(r)] = r.get("tarea_mes") or r.get("ruta")
+        # Nombre de cada grupo: el de la cabecera (localidad 01 y el ciclo más común) se queda con el
+        # número de ruta ("161"); los demás llevan su localidad ("161-65") o su ciclo ("331-c29").
+        ciclo_comun = Counter((principal(r) or "")[:2] for r in rows).most_common(1)[0][0]
+        ruta0 = clave.split("-", 1)[1]
+        ult: Dict[str, str] = {}
+        usados: set = set()
+        grupos = sorted({principal(r) for r in rows if principal(r)},
+                        key=lambda q: (q[7:9] != "01", q[:2] != ciclo_comun, q))
+        cab = next((q for q in grupos if q[7:9] == "01"), None)
+        if cab:
+            ciclo_comun = cab[:2]          # el ciclo de la cabecera manda
+        for p_ in grupos:
+            loc, cic = p_[7:9], p_[:2]
+            if p_ == cab:
+                lab = ruta0
+            elif cic == ciclo_comun:
+                lab = f"{ruta0}-{loc}"
+            else:
+                lab = f"{ruta0}-c{cic}" + ("" if loc == "01" else f"-{loc}")
+            while lab in usados:
+                lab += "b"
+            usados.add(lab)
+            ult[p_] = lab
         for r in rows:
             lab = ult.get(principal(r)) or r.get("ruta")
             r["ruta_cuenta"] = r.get("ruta")
@@ -821,6 +911,146 @@ def mejores_por_clave(filas: List[Dict[str, Any]]) -> Dict[str, Any]:
     return out
 
 
+def cargar_nombres_rutas() -> Dict[str, str]:
+    """
+    Nombres corregidos a mano (opcional): catalogos/nombres_rutas.xlsx con columnas
+    "Ruta de Cuenta" (ej. 13DU07A01134) y "Colonia" (ej. Fracc. Praderas del Río).
+    Ese nombre manda sobre el que se saca de las direcciones.
+    """
+    out: Dict[str, str] = {}
+    for f in sorted(CATALOGOS_DIR.glob("nombres_rutas*.xls*")) if CATALOGOS_DIR.exists() else []:
+        try:
+            df = pd.read_excel(f, dtype=str)
+            df.columns = [str(c).strip().lower() for c in df.columns]
+            cr = next(c for c in df.columns if "ruta" in c)
+            cc = next(c for c in df.columns if "colonia" in c or "localidad" in c or "nombre" in c)
+            for _, r in df.iterrows():
+                k = str(r[cr] or "").strip().upper()
+                v = str(r[cc] or "").strip()
+                if re.match(r"^\d{2}DU\d{2}[A-Z]", k) and v and v.lower() != "nan":
+                    out[k[:12]] = v
+            print(f"📒 Nombres de rutas corregidos: {f.name} ({len(out)})")
+        except Exception as e:
+            print(f"⚠️ No se pudo leer {f.name}: {e}")
+    return out
+
+
+def catalogo_rutas(filas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Una fila por ruta de Cuenta completa (12 caracteres, ej. 13DU07A01134) con la colonia o localidad,
+    la ruta del tablero a la que pertenece, los meses en que aparece y los CP.
+
+    El nombre sale, en este orden de preferencia:
+      1. catalogos/nombres_rutas.xlsx (corregido a mano)
+      2. el GPS de los servicios (ubicacion.py): localidades de INEGI y colonias por vecinos etiquetados
+      3. las direcciones que traen la colonia (lo de antes)
+    Quita de cada registro los datos en bruto (pesan mucho en el JSON).
+    """
+    import random
+    nombres = cargar_nombres_rutas()
+    acc: Dict[str, Dict[str, Any]] = {}
+    etiquetas: Dict[str, List[tuple]] = defaultdict(list)     # por agencia
+    vistos_lab: set = set()
+    for r in filas:
+        raw = r.pop("_colonias_cuenta", None) or {}
+        for pref, n_serv in (r.get("cuentas_grupo") or {}).items():
+            a = acc.setdefault(pref, {"cols": Counter(), "cps": Counter(), "n": 0, "rutas": Counter(),
+                                      "tareas": set(), "meses": set(), "servicios": 0, "pts": [],
+                                      "poblacion": Counter(), "zona": r.get("zona")})
+            d = raw.get(pref) or {}
+            a["cols"].update(d.get("cols") or {})
+            a["cps"].update(d.get("cps") or {})
+            a["n"] += int(d.get("n") or 0)
+            a["pts"].extend(d.get("pts") or [])
+            for la, lo, c in d.get("lab") or []:
+                k = (round(la, 5), round(lo, 5), c)
+                if k not in vistos_lab:
+                    vistos_lab.add(k)
+                    etiquetas[pref[2:7]].append((la, lo, c))
+            a["rutas"][str(r.get("tarea") or r.get("ruta") or "")] += 1
+            if r.get("tarea_mes"):
+                a["tareas"].add(str(r["tarea_mes"]))
+            if r.get("periodo"):
+                a["meses"].add(str(r["periodo"]))
+            a["servicios"] = max(a["servicios"], int(n_serv))
+            if r.get("poblacion"):
+                a["poblacion"][r["poblacion"]] += 1
+    rnd = random.Random(0)
+    for a in acc.values():
+        uniq = list({(round(p[0], 5), round(p[1], 5)) for p in a["pts"]})
+        a["pts"] = rnd.sample(uniq, 600) if len(uniq) > 600 else uniq
+
+    # --- ubicar por GPS (INEGI + colonias por vecinos) ---
+    ub = None
+    colonias_por_ag: Dict[str, Any] = {}
+    if _ubicacion is not None and acc:
+        try:
+            muestra = [p for a in acc.values() for p in a["pts"][:40]]
+            ub = _ubicacion.cargar_ubicador(muestra)
+            if ub is None:
+                print("ℹ️  Sin catálogo de INEGI (¿sin internet?): las localidades se sacan solo de las direcciones.")
+            for ag, et in etiquetas.items():
+                colonias_por_ag[ag] = _ubicacion.Colonias(et, ub)
+            print(f"🏘️ Colonias por GPS: {sum(len(v) for v in etiquetas.values())} servicios con colonia en la dirección "
+                  f"sirven de referencia para ubicar a los demás.")
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ No se pudo ubicar por GPS: {e}")
+
+    out = []
+    for pref in sorted(acc):
+        a = acc[pref]
+        res = resumen_colonias(a["cols"], a["cps"], a["n"])
+        gps: Dict[str, Any] = {}
+        if _ubicacion is not None and a["pts"]:
+            try:
+                gps = _ubicacion.nombrar_ruta(a["pts"], ub, colonias_por_ag.get(pref[2:7]))
+            except Exception:  # noqa: BLE001
+                gps = {}
+        manual = nombres.get(pref)
+        ciclo = pref[:2]
+        try:
+            per = "Mensual" if 65 <= int(ciclo) <= 80 else "Bimestral"
+        except ValueError:
+            per = ""
+        if manual:
+            nombre, fuente, conf = manual, "corregida", "Corregida"
+        elif gps.get("nombre"):
+            nombre, fuente, conf = gps["nombre"], gps["fuente"], gps["confianza"]
+        elif res["colonia"]:
+            n_top = res["colonias"][0][1] if res["colonias"] else 0
+            nombre, fuente = res["colonia"], "direcciones"
+            conf = "Alta" if n_top >= 20 else ("Media" if n_top >= 5 else "Baja (revisar)")
+        else:
+            nombre, fuente, conf = "", "", "Sin dato"
+        out.append({
+            "ruta_cuenta": pref,
+            "ciclo": ciclo,
+            "agencia": pref[2:7],
+            "localidad_cod": pref[7:9],
+            "ruta_num": pref[9:12],
+            "ruta_tablero": a["rutas"].most_common(1)[0][0] if a["rutas"] else "",
+            "colonia": nombre,
+            "colonia_fuente": fuente,
+            "confianza": conf,
+            "localidades": gps.get("localidades") or [],      # [[nombre, %], ...] por GPS
+            "colonias_gps": gps.get("colonias") or [],        # [[nombre, %], ...] por GPS
+            "municipio": gps.get("municipio") or "",
+            "pct_urbana": gps.get("pct_urbana"),
+            "otras_colonias": [c for c, _ in res["colonias"][1:5] if c not in (res["colonia"] or "").split(" / ")][:3],
+            "colonia_direcciones": res["colonia"],
+            "pct_con_colonia": res["pct_con_colonia"],
+            "colonia_n": res["colonias"][0][1] if res["colonias"] else 0,
+            "cps": res["cps"],
+            "poblacion": a["poblacion"].most_common(1)[0][0] if a["poblacion"] else "",
+            "periodicidad": per,
+            "servicios": a["servicios"],
+            "tareas": sorted(a["tareas"]),
+            "meses": sorted(a["meses"]),
+            "zona": a["zona"],
+        })
+    return out
+
+
 def armar_json(filas: List[Dict[str, Any]], origen: str, optimizacion: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     prods = [f["productividad"] for f in filas if f.get("productividad", 0) > 0]
     zonas = sorted({f["zona"] for f in filas if f.get("zona")})
@@ -842,6 +1072,7 @@ def armar_json(filas: List[Dict[str, Any]], origen: str, optimizacion: Optional[
             "max_efectivos_min": MAX_EFECTIVOS_MIN,
         },
         "optimizacion": optimizacion or {},
+        "catalogo_rutas": catalogo_rutas(filas),   # antes de "tareas": quita las colonias en bruto
         "mejores": mejores_por_clave(filas),
         "zonas": zonas,
         "agencias": {z: AGENCIAS.get(z, "") for z in zonas},
@@ -910,8 +1141,9 @@ def main() -> None:
     print(f"📄 {len(files)} archivo(s) a procesar\n")
 
     filas: List[Dict[str, Any]] = []
+    import cache_archivos as _reg
     for path in files:
-        reg = procesar_archivo(path)
+        reg = procesar_archivo_cache(path)
         if reg:
             filas.append(reg)
             print(
@@ -922,9 +1154,28 @@ def main() -> None:
                 f"Prod={reg['productividad']} | {reg['poblacion'] or '?'}"
             )
 
+    print("")
+    print(f"📥 Productividad: {_reg.resumen('productividad')}")
+    if not args.file:
+        _reg.podar("productividad", files)
     if not filas:
         print("❌ Ningún archivo produjo datos válidos.")
         return
+
+    # Detallados repetidos: el mismo archivo guardado con dos nombres (ej. Detallado_DU07A-2002-202602
+    # trae exactamente lo mismo que el de la 2001). Se cuenta una sola vez y se avisa.
+    vistos: Dict[tuple, str] = {}
+    unicos: List[Dict[str, Any]] = []
+    for r in filas:
+        k = (r.get("zona"), r.get("fecha_inicio"), r.get("fecha_fin"), r.get("l_tomadas"), r.get("total_registros"))
+        if r.get("fecha_inicio") and k in vistos:
+            print(f"  ⚠️ {r['source']} es igual a {vistos[k]} (mismo contenido): se cuenta una sola vez.")
+            continue
+        vistos[k] = r["source"]
+        unicos.append(r)
+    if len(unicos) < len(filas):
+        print(f"\n🧹 {len(filas) - len(unicos)} Detallado(s) repetido(s) con otro nombre: se ignoraron.")
+    filas = unicos
 
     n_sep = separar_tareas_que_comparten_ruta(filas)
     if n_sep:

@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple
+import json
 import math
 import logging
 import re
@@ -29,6 +30,17 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="CFE Valles")
+
+
+@app.on_event("startup")
+def _precargar_calles():
+    """Baja (una sola vez) las calles reales de la zona urbana para que las rutas no dependan
+    de que Overpass responda en el momento de optimizar."""
+    try:
+        import osm_calles
+        osm_calles.precargar_en_segundo_plano()
+    except Exception:
+        pass
 
 app.add_middleware(
     CORSMiddleware,
@@ -63,7 +75,8 @@ def get_ml():
                     mod = importlib.import_module(f"{rel}.inference")
                     CFERouteIntelligence = mod.CFERouteIntelligence
                 base = BASE_DIR / rel if rel != "." else BASE_DIR
-                if not (base / "models" / "time_rf_model.pkl").exists():
+                if not any((base / "models" / n).exists() for n in
+                           ("time_rf_urbana.pkl", "time_rf_disperso.pkl", "time_rf_model.pkl")):
                     base = BASE_DIR
                 _ml = CFERouteIntelligence(base_dir=base)
                 logger.info("✅ ML cargado desde %s", base)
@@ -2584,9 +2597,13 @@ import random
 from sklearn.neighbors import NearestNeighbors, KDTree
 from sklearn.cluster import DBSCAN
 
+TOUR_MAX_TRIES = 6              # arranques del ordenamiento de calles (antes: los que cupieran en 1.5 s)
+REFINE_PASS_CAP = 6             # pasadas de mejora del orden de los lecturistas (antes: por tiempo)
+SAFETY_TIME_S = 60.0            # seguro de tiempo; normalmente terminan por número de pasadas
 STREET_BAND_M = 15.0       # semiancho de banda: cubre ambas aceras de una calle
 STREET_GAP_M = 25        # hueco máximo (a lo largo) dentro de una misma calle
 ONE_SIDE_AT_A_TIME = False  # True = en cada calle primero un lado y luego el otro (camina ~30% más); False = zigzag libre dentro de la calle
+STREET_CROSS_PENALTY_M = 30.0  # cruzar la calle (de una banqueta a la de enfrente) cuesta esto de más
 STREET_MIN_PTS = 3         # mínimo de servicios para considerar "calle"
 STREET_ORPHAN_M = 28.0     # distancia máx. de un servicio suelto a una calle para absorberlo
 
@@ -2850,8 +2867,8 @@ def _split_unit_at(unit, xy, pos_idx):
     k = pts.index(pos_idx)
     if k == 0 or k == len(pts) - 1:
         return [unit]
-    a = {"pts": pts[: k + 1], "m": unit["m"], "d": unit["d"]}
-    b = {"pts": pts[k + 1:], "m": unit["m"], "d": unit["d"]}
+    a = {"pts": pts[: k + 1], "m": unit["m"], "d": unit["d"], "one_side": unit.get("one_side", False)}
+    b = {"pts": pts[k + 1:], "m": unit["m"], "d": unit["d"], "one_side": unit.get("one_side", False)}
     return [a, b]
 
 
@@ -2917,6 +2934,8 @@ def _split_lanes(xy, pts, m, d):
 def _unit_lab(xy, unit):
     """Acera (0/1) de cada servicio de la calle: por par/non del número si hay dirección; si no, por geometría."""
     pts = list(unit["pts"])
+    if unit.get("one_side"):
+        return None           # banqueta de una cuadra (calles reales): un solo lado
     lanes = unit.get("lanes")
     if lanes:
         lab = np.array([int(lanes.get(p, 0)) for p in pts])
@@ -2939,10 +2958,12 @@ _OUT_SLOT = [2, 0, 1, 0, 3, 2]
 PROGRESS_WINDOW = 7        # un servicio solo puede moverse unas pocas posiciones respecto al avance de la calle
 
 
-def _progressive_path(xy, pts, unit, window=PROGRESS_WINDOW):
+def _progressive_path(xy, pts, unit, window=PROGRESS_WINDOW, lane_of=None):
     """
     Recorre la calle avanzando de un extremo al otro. Parte del orden a lo largo de la calle y
     solo permite reacomodos locales (ventana corta) para alternar aceras sin retroceder.
+    Cruzar a la banqueta de enfrente cuesta STREET_CROSS_PENALTY_M de más: solo se cruza cuando de
+    verdad ahorra camino (no en zigzag casa por casa).
     """
     pts = list(pts)
     n = len(pts)
@@ -2950,17 +2971,26 @@ def _progressive_path(xy, pts, unit, window=PROGRESS_WINDOW):
         return pts
     t = (xy[pts] - unit["m"]) @ unit["d"]
     seq = [pts[k] for k in np.argsort(t, kind="stable")]
+    loc = {p: k for k, p in enumerate(pts)}
+    Pm = xy[pts]
+    Dm = np.sqrt(((Pm[:, None, :] - Pm[None, :, :]) ** 2).sum(-1))
+    if lane_of:
+        ln = np.array([lane_of.get(p, -1) for p in pts])
+        cross = (ln[:, None] != ln[None, :]) & (ln[:, None] >= 0) & (ln[None, :] >= 0)
+        Dm = Dm + STREET_CROSS_PENALTY_M * cross
+
+    def d(a, b):
+        return Dm[loc[a], loc[b]]
+
     for _ in range(10):
         improved = False
         # 2-opt local (reversa de tramos cortos)
         for i in range(1, n - 1):
-            P = xy[seq]
             for j in range(i + 1, min(n - 1, i + window)):
-                before = np.hypot(*(P[i - 1] - P[i])) + np.hypot(*(P[j] - P[j + 1]))
-                after = np.hypot(*(P[i - 1] - P[j])) + np.hypot(*(P[i] - P[j + 1]))
+                before = d(seq[i - 1], seq[i]) + d(seq[j], seq[j + 1])
+                after = d(seq[i - 1], seq[j]) + d(seq[i], seq[j + 1])
                 if after < before - 1e-6:
                     seq[i:j + 1] = seq[i:j + 1][::-1]
-                    P = xy[seq]
                     improved = True
         # or-opt local (mover 1-2 servicios unas posiciones)
         for L in (1, 2):
@@ -2969,15 +2999,15 @@ def _progressive_path(xy, pts, unit, window=PROGRESS_WINDOW):
                 seg = seq[i:i + L]
                 rest = seq[:i] + seq[i + L:]
                 a, b = seq[i - 1], seq[i + L]
-                gain = np.hypot(*(xy[a] - xy[seg[0]])) + np.hypot(*(xy[seg[-1]] - xy[b])) - np.hypot(*(xy[a] - xy[b]))
+                gain = d(a, seg[0]) + d(seg[-1], b) - d(a, b)
                 best_add, best_p, best_rev = 1e18, None, False
                 for p in range(max(1, i - window), min(len(rest), i + window)):
                     if p == i:
                         continue
                     q, r = rest[p - 1], rest[p]
-                    base = np.hypot(*(xy[q] - xy[r]))
-                    af = np.hypot(*(xy[q] - xy[seg[0]])) + np.hypot(*(xy[seg[-1]] - xy[r])) - base
-                    ar = np.hypot(*(xy[q] - xy[seg[-1]])) + np.hypot(*(xy[seg[0]] - xy[r])) - base
+                    base = d(q, r)
+                    af = d(q, seg[0]) + d(seg[-1], r) - base
+                    ar = d(q, seg[-1]) + d(seg[0], r) - base
                     if af < best_add:
                         best_add, best_p, best_rev = af, p, False
                     if ar < best_add:
@@ -2992,11 +3022,29 @@ def _progressive_path(xy, pts, unit, window=PROGRESS_WINDOW):
     return seq
 
 
+def _side_switches(seq, lane_of):
+    """Cuántas veces se cruza a la banqueta de enfrente dentro de una calle."""
+    if not lane_of:
+        return 0
+    c, prev = 0, None
+    for p in seq:
+        l = lane_of.get(p, -1)
+        if l < 0:
+            continue
+        if prev is not None and l != prev:
+            c += 1
+        prev = l
+    return c
+
 
 def build_unit_states(xy, unit):
     """Secuencias, costo (m) y puntos de entrada/salida de cada estado posible de una calle."""
     pts = list(unit["pts"])
-    f_path = _progressive_path(xy, pts, unit)
+    # El castigo por cruzar se aplica con las calles reales (osm_calles: distancia caminando).
+    # Las aceras que salen del par/non de la dirección no son confiables (1201: no bajaban los
+    # cruces reales y sí alargaban la caminata), así que aquí no se castiga.
+    lane_of0 = None
+    f_path = _progressive_path(xy, pts, unit, lane_of=lane_of0)
     A1, B1 = pts[0], pts[-1]
     seqs = {0: f_path, 1: f_path[::-1]}
     slots = {0: A1, 1: A1, 2: B1, 3: B1}   # A1, A2, B1, B2 (A2/B2 = A1/B1 si no hay dos aceras)
@@ -3012,7 +3060,7 @@ def build_unit_states(xy, unit):
         seqs[5] = seqs[4][::-1]
         slots[1] = Y[0]     # A2
         slots[3] = W[-1]    # B2
-    cost = {s: _seq_len(xy, q) for s, q in seqs.items()}
+    cost = {s: _seq_len(xy, q) + STREET_CROSS_PENALTY_M * _side_switches(q, lane_of0) for s, q in seqs.items()}
     valid = sorted(seqs)
     if lab is not None and ONE_SIDE_AT_A_TIME:
         valid = [s for s in valid if s >= 2]   # calle con casas en ambos lados: un lado, luego el otro
@@ -3020,7 +3068,8 @@ def build_unit_states(xy, unit):
 
 
 def tour_over_units(units, xy, uv, depot_uv, grid_strength, time_budget_s=1.5, seed=7, depot_end_uv=None,
-                    seed_rank=None, seed_only=False, shortcut_nodes=None):
+                    seed_rank=None, seed_only=False, shortcut_nodes=None,
+                    node_dist=None, depot_idx=None, depot_end_idx=None, max_tries=TOUR_MAX_TRIES):
     """
     Ordena las calles completas minimizando el recorrido total a pie (dentro de las calles
     y entre ellas). Cada calle puede recorrerse de punta a punta o "de ida por una acera y
@@ -3065,6 +3114,19 @@ def tour_over_units(units, xy, uv, depot_uv, grid_strength, time_budget_s=1.5, s
                         if via < D[a_, b_]:
                             D[a_, b_] = via
                             D[b_, a_] = via
+    if node_dist is not None:
+        # distancia CAMINANDO por las calles (no en línea recta atravesando manzanas)
+        idx = np.full(4 * m + 2, -1, dtype=int)
+        idx[0] = -1 if depot_idx is None else int(depot_idx)
+        idx[E] = -1 if depot_end_idx is None else int(depot_end_idx)
+        for ui, inf in enumerate(info):
+            for slot in range(4):
+                idx[1 + 4 * ui + slot] = inf["slots"][slot]
+        okk = idx >= 0
+        sub = node_dist[np.ix_(idx[okk], idx[okk])]
+        Dn = D.copy()
+        Dn[np.ix_(okk, okk)] = np.maximum(sub, D[np.ix_(okk, okk)] * 0.0 + sub)
+        D = Dn
     D = D.tolist()
     icost = [inf["cost"] for inf in info]
     valid = [inf["valid"] for inf in info]
@@ -3193,7 +3255,9 @@ def tour_over_units(units, xy, uv, depot_uv, grid_strength, time_budget_s=1.5, s
         if c < best[2]:
             best = (list(seq), list(st), c)
         tries += 1
-        if _t.time() - t0 > time_budget_s or tries >= 25:
+        # tope por número de intentos (no por tiempo): la misma ruta sale igual en cualquier PC.
+        # El tiempo solo es un seguro por si algo se atora.
+        if tries >= max_tries or _t.time() - t0 > SAFETY_TIME_S:
             break
     seq, st, c = best
     return [(u, st[u]) for u in seq], c, info
@@ -3360,8 +3424,29 @@ def units_from_addresses(addresses, xy, uv):
     return units
 
 
+def units_from_osm(xy, osm):
+    """Unidades = banqueta de cada cuadra real (calle de OpenStreetMap entre dos esquinas, un lado)."""
+    n = len(xy)
+    keys = {}
+    loose = []
+    for i in range(n):
+        if bool(osm["snapped"][i]):
+            keys.setdefault((int(osm["cuadra"][i]), int(osm["lado"][i])), []).append(i)
+        else:
+            loose.append(i)
+    units = [{"pts": v, "one_side": True, "osm_key": k} for k, v in keys.items()]
+    if loose:
+        arr = np.array(loose)
+        lab = DBSCAN(eps=35.0, min_samples=1).fit_predict(xy[arr])
+        for L_ in np.unique(lab):
+            units.append({"pts": [int(p) for p in arr[lab == L_]], "one_side": True, "osm_key": None})
+    for u in units:
+        _unit_refit(u, xy)
+    return units
+
+
 def plan_by_streets(nodes, parking_idx=None, time_budget_s=1.5, addresses=None, node_rank=None, seed_only=False,
-                    shortcut_nodes=None):
+                    shortcut_nodes=None, osm=None):
     """
     Plan completo por calles. Devuelve dict con:
       order: orden final de índices de nodes
@@ -3377,7 +3462,15 @@ def plan_by_streets(nodes, parking_idx=None, time_budget_s=1.5, addresses=None, 
 
     units = None
     street_source = "geometria"
-    if addresses is not None and len(addresses) == n:
+    node_dist = osm["dist"] if osm is not None else None
+    if osm is not None:
+        try:
+            units = units_from_osm(xy, osm)
+            street_source = "calles_reales"
+        except Exception as e:
+            logger.warning("cuadras de OpenStreetMap: %s", e)
+            units, node_dist = None, None
+    if units is None and addresses is not None and len(addresses) == n:
         try:
             units = units_from_addresses(addresses, xy, uv)
         except Exception:
@@ -3387,6 +3480,18 @@ def plan_by_streets(nodes, parking_idx=None, time_budget_s=1.5, addresses=None, 
     if units is None:
         units = extract_street_units(uv, xy)
         units = merge_street_fragments(units, xy)
+
+    # banqueta de cada servicio: (calle, acera 0/1; -1 si la calle es de un solo lado)
+    side_unit = [-1] * n
+    side_lane = [-1] * n
+    for ui_, u_ in enumerate(units):
+        lab_ = _unit_lab(xy, u_)
+        for k_, p_ in enumerate(u_["pts"]):
+            side_unit[p_] = ui_
+            side_lane[p_] = int(lab_[k_]) if lab_ is not None else -1
+    if node_dist is not None:
+        side_unit = [int(v) for v in osm["way"]]     # misma calle real
+        side_lane = [int(v) if bool(osm["snapped"][i]) else -1 for i, v in enumerate(osm["lado"])]
 
     def to_uv(p):
         return np.array([p[0] * c + p[1] * s, -p[0] * s + p[1] * c])
@@ -3466,6 +3571,7 @@ def plan_by_streets(nodes, parking_idx=None, time_budget_s=1.5, addresses=None, 
                         rest, xy, uv, uv[sa[-1]], strength,
                         time_budget_s=per_try, depot_end_uv=uv[sb[0]],
                         seed_rank=ranks_for(rest), seed_only=seed_only, shortcut_nodes=shortcut_nodes,
+                        node_dist=node_dist, depot_idx=sa[-1], depot_end_idx=sb[0], max_tries=2,
                     )
                     tot = (_seq_len(xy, sa) + tc + _seq_len(xy, sb)
                            + float(np.hypot(*(xy[sb[-1]] - depot_xy))))
@@ -3478,6 +3584,7 @@ def plan_by_streets(nodes, parking_idx=None, time_budget_s=1.5, addresses=None, 
                     rest, xy, uv, uv[sa[-1]], strength,
                     time_budget_s=time_budget_s, depot_end_uv=uv[sb[0]],
                     seed_rank=ranks_for(rest), seed_only=seed_only, shortcut_nodes=shortcut_nodes,
+                    node_dist=node_dist, depot_idx=sa[-1], depot_end_idx=sb[0],
                 )
                 tot = (_seq_len(xy, sa) + tc + _seq_len(xy, sb) + float(np.hypot(*(xy[sb[-1]] - depot_xy))))
                 if tot < best[0]:
@@ -3496,6 +3603,7 @@ def plan_by_streets(nodes, parking_idx=None, time_budget_s=1.5, addresses=None, 
         tour, tour_cost, info = tour_over_units(
             units, xy, uv, depot_uv, strength, time_budget_s=time_budget_s,
             seed_rank=ranks_for(units), seed_only=seed_only, shortcut_nodes=shortcut_nodes,
+            node_dist=node_dist, depot_idx=parking_idx, depot_end_idx=parking_idx,
         )
 
     order = []
@@ -3531,7 +3639,361 @@ def plan_by_streets(nodes, parking_idx=None, time_budget_s=1.5, addresses=None, 
         "n_loops": n_loops,
         "parking_street_two_sides": split_parking,
         "street_source": street_source,
+        "side_unit": side_unit,
+        "side_lane": side_lane,
     }
+
+
+# ------------------------------------------------------------------
+# Picos del recorrido a pie (dirección en una calle, GPS en otra; mismo punto visitado dos veces)
+# ------------------------------------------------------------------
+WALK_SPIKE_MIN_GAIN_M = 25.0   # solo se mueve un servicio/montoncito si sacarlo ahorra al menos esto (pico)
+WALK_SPIKE_MIN_NET_M = 15.0    # ... y si en su nuevo lugar se ahorra al menos esto en total
+WALK_SPIKE_MAX_SEG = 6         # montoncitos de hasta 6 servicios encimados (mismo poste/vecindad)
+WALK_SPIKE_SEG_SPAN_M = 30.0   # los servicios del montoncito deben estar a menos de esto entre sí
+
+
+def repair_walk_spikes(order0, xy, depot_xy=None, budget_s=60.0, max_passes=8,
+                       min_gain=WALK_SPIKE_MIN_GAIN_M, min_net=WALK_SPIKE_MIN_NET_M,
+                       max_seg=WALK_SPIKE_MAX_SEG, seg_span=WALK_SPIKE_SEG_SPAN_M,
+                       side_unit=None, side_lane=None, node_dist=None, depot_idx=None):
+    """
+    Quita los "picos" del recorrido a pie: un servicio (o un montoncito de servicios encimados)
+    que obliga a salirse de la banqueta, meterse a la manzana o cruzar la calle y regresar.
+    Pasa cuando la dirección dice una calle pero el GPS del medidor está en otra, o cuando el
+    mismo punto se visita dos veces (al principio y horas después). Cada pico se mueve al lugar
+    del recorrido donde queda de paso. Solo acepta cambios que acortan la caminata.
+    Con node_dist (distancia caminando por las calles reales) se mide por la banqueta; si no, en
+    línea recta + castigo por cruzar a la acera de enfrente.
+    El recorrido empieza y termina en el parking (depot); esos extremos no se mueven.
+    Devuelve (orden, movimientos).
+    """
+    import time as _t
+    seq = list(order0)
+    n = len(seq)
+    if n < 6:
+        return seq, 0
+    N = len(xy)
+    if depot_xy is None:
+        depot_xy = xy[seq[0]] if depot_idx is None else xy[depot_idx]
+    DEP = N
+    X = np.vstack([xy, np.asarray(depot_xy, dtype=float)[None, :]])
+    M = np.zeros((N + 1, N + 1))
+    if node_dist is not None:
+        M[:N, :N] = node_dist
+        if depot_idx is not None:
+            M[N, :N] = node_dist[depot_idx]
+            M[:N, N] = node_dist[:, depot_idx]
+        else:
+            de = np.sqrt(((xy - X[N]) ** 2).sum(1))
+            M[N, :N] = de
+            M[:N, N] = de
+    else:
+        M = np.sqrt(((X[:, None, :] - X[None, :, :]) ** 2).sum(-1))
+        if side_unit is not None and side_lane is not None:
+            SU = np.array(list(side_unit) + [-2], dtype=int)
+            SL = np.array(list(side_lane) + [-1], dtype=int)
+            cr = ((SU[:, None] == SU[None, :]) & (SU[:, None] >= 0) & (SL[:, None] >= 0)
+                  & (SL[None, :] >= 0) & (SL[:, None] != SL[None, :]))
+            M = M + STREET_CROSS_PENALTY_M * cr
+    ext = [DEP] + seq + [DEP]
+    t0 = _t.time()
+    moves = 0
+    for _ in range(max_passes):
+        improved = False
+        for L in range(1, max_seg + 1):
+            i = 1
+            while i + L <= len(ext) - 1:
+                if _t.time() - t0 > SAFETY_TIME_S:
+                    return [p for p in ext if p != DEP], moves
+                seg = ext[i:i + L]
+                if L > 1:
+                    P = X[seg]
+                    span = np.sqrt(((P[:, None, :] - P[None, :, :]) ** 2).sum(-1)).max()
+                    if span > seg_span:
+                        i += 1
+                        continue
+                a, b = ext[i - 1], ext[i + L]
+                s0, s1 = seg[0], seg[-1]
+                gain = M[a, s0] + M[s1, b] - M[a, b]
+                if gain < min_gain:
+                    i += 1
+                    continue
+                rest = ext[:i] + ext[i + L:]
+                ri = np.array(rest)
+                ia, ib = ri[:-1], ri[1:]
+                dAB = M[ia, ib]
+                c_f = M[ia, s0] + M[s1, ib] - dAB
+                c_r = M[ia, s1] + M[s0, ib] - dAB
+                cost = np.minimum(c_f, c_r)
+                k = int(np.argmin(cost))
+                if gain - float(cost[k]) >= min_net:
+                    sg = seg if c_f[k] <= c_r[k] else seg[::-1]
+                    ext = rest[:k + 1] + sg + rest[k + 1:]
+                    moves += 1
+                    improved = True
+                    continue
+                i += 1
+        if not improved:
+            break
+    return [p for p in ext if p != DEP], moves
+
+
+PICKUP_TOL_M = 12.0       # un medidor está "de paso" si desviarse a leerlo cuesta menos de esto
+PICKUP_SLACK_M = 25.0     # se acepta caminar hasta esto de más por leer de paso (no pasar frente a casas sin leer)
+PICKUP_MAX_RUN = 12
+
+
+MERGE_SIDEWALK_SLACK_M = 40.0   # metros extra aceptados por no dejar una banqueta en dos pasadas
+
+
+def merge_split_sidewalks(order0, node_dist, unit_key, depot_idx=None, slack=MERGE_SIDEWALK_SLACK_M,
+                          max_piece=8, max_passes=4):
+    """Si una banqueta (cuadra + lado) quedó en dos o más pasadas separadas, intenta pegar el pedazo
+    chico junto al pedazo grande (antes o después, en cualquier sentido). Se acepta si cuesta
+    menos de `slack` metros de caminata extra: que una calle se recorra una sola vez."""
+    D = node_dist
+    o = list(order0)
+    fixed0 = depot_idx is not None and len(o) > 0 and o[0] == depot_idx
+    moves = 0
+
+    def cost_edge(a, b):
+        if a is None:
+            return 0.0
+        if b is None:
+            return D[a, depot_idx] if depot_idx is not None else 0.0
+        return D[a, b]
+
+    for _ in range(max_passes):
+        changed = False
+        runs = {}
+        prev = None
+        for k, i in enumerate(o):
+            key = unit_key[i]
+            if key is None:
+                prev = None
+                continue
+            if key != prev:
+                runs.setdefault(key, []).append([k, k])
+            else:
+                runs[key][-1][1] = k
+            prev = key
+        for key, rs in runs.items():
+            if len(rs) < 2:
+                continue
+            rs.sort(key=lambda r: r[1] - r[0], reverse=True)
+            big = rs[0]
+            for small in rs[1:]:
+                a, b = small
+                if b - a + 1 > max_piece or (fixed0 and a == 0):
+                    continue
+                seg = o[a:b + 1]
+                prv = o[a - 1] if a > 0 else None
+                nx = o[b + 1] if b + 1 < len(o) else None
+                rem_gain = cost_edge(prv, seg[0]) + cost_edge(seg[-1], nx) - cost_edge(prv, nx)
+                rest = o[:a] + o[b + 1:]
+                # posición del pedazo grande en `rest`
+                bs, be = (big[0], big[1]) if big[0] < a else (big[0] - len(seg), big[1] - len(seg))
+                best = None
+                for pos in (bs, be + 1):          # justo antes o justo después del pedazo grande
+                    if fixed0 and pos == 0:
+                        continue
+                    p_ = rest[pos - 1] if pos > 0 else None
+                    n_ = rest[pos] if pos < len(rest) else None
+                    for sg in (seg, seg[::-1]):
+                        add_ = cost_edge(p_, sg[0]) + cost_edge(sg[-1], n_) - cost_edge(p_, n_)
+                        inner = sum(D[sg[t], sg[t + 1]] for t in range(len(sg) - 1)) - \
+                            sum(D[seg[t], seg[t + 1]] for t in range(len(seg) - 1))
+                        delta = add_ + inner - rem_gain
+                        if delta <= slack and (best is None or delta < best[0]):
+                            best = (delta, pos, list(sg))
+                if best is not None:
+                    _, pos, sg = best
+                    o = rest[:pos] + sg + rest[pos:]
+                    moves += 1
+                    changed = True
+                    break          # los índices cambiaron: recalcular corridas
+            if changed:
+                break
+        if not changed:
+            break
+    return o, moves
+
+
+def pickup_on_the_way(order0, node_dist, depot_idx=None, tol=PICKUP_TOL_M, slack=PICKUP_SLACK_M,
+                      max_run=PICKUP_MAX_RUN, max_passes=6, min_leg_m=25.0):
+    """Si en un tramo el lecturista pasa frente a medidores que va a leer MÁS TARDE (misma banqueta),
+    los lee al pasar. Es lo que haría una persona: no caminar una cuadra sin leer y regresar
+    después por ella. Se acepta aunque cueste unos metros más (máx. `slack` por cambio)."""
+    D = node_dist
+    o = list(order0)
+    n = len(o)
+    if n < 4:
+        return o, 0
+    fixed0 = depot_idx is not None and o[0] == depot_idx
+    total_slack = max(150.0, 0.01 * float(sum(D[o[i], o[i + 1]] for i in range(n - 1))))
+    used = 0.0
+    moves = 0
+
+    def nxt_cost(a, b):
+        return D[a, b] if b is not None else (D[a, depot_idx] if depot_idx is not None else 0.0)
+
+    for _ in range(max_passes):
+        changed = False
+        i = 1 if fixed0 else 0
+        while i < len(o) - 2:
+            a, b = o[i], o[i + 1]
+            dab = D[a, b]
+            if dab < min_leg_m:
+                i += 1
+                continue
+            later = o[i + 2:]
+            la = np.array(later)
+            onw = (D[a, la] + D[la, b]) <= dab + tol
+            if not onw.any():
+                i += 1
+                continue
+            pos = np.nonzero(onw)[0]
+            # corridas contiguas (en el orden) de medidores que quedan de paso
+            runs, st = [], pos[0]
+            for q, r in zip(pos[:-1], pos[1:]):
+                if r != q + 1:
+                    runs.append((st, q)); st = r
+            runs.append((st, pos[-1]))
+            best = None
+            for (s0, s1) in runs:
+                if s1 - s0 + 1 > max_run:
+                    continue
+                j, k = i + 2 + s0, i + 2 + s1
+                seg = o[j:k + 1]
+                prv = o[j - 1]
+                nx = o[k + 1] if k + 1 < len(o) else None
+                rem_old = D[prv, seg[0]] + nxt_cost(seg[-1], nx)
+                rem_new = nxt_cost(prv, nx)
+                for sg in (seg, seg[::-1]):
+                    ins = D[a, sg[0]] + D[sg[-1], b] - dab
+                    inner = sum(D[sg[t], sg[t + 1]] for t in range(len(sg) - 1)) - \
+                        sum(D[seg[t], seg[t + 1]] for t in range(len(seg) - 1))
+                    delta = ins + inner + rem_new - rem_old
+                    if delta <= slack and used + max(delta, 0.0) <= total_slack and (best is None or delta < best[0]):
+                        best = (delta, j, k, list(sg))
+            if best is not None:
+                delta, j, k, sg = best
+                o = o[:j] + o[k + 1:]
+                o = o[:i + 1] + sg + o[i + 1:]
+                used += max(delta, 0.0)
+                moves += 1
+                changed = True
+                i += len(sg)          # seguir después de lo insertado
+                continue
+            i += 1
+        if not changed:
+            break
+    return o, moves
+
+
+def polish_walk_order(order0, node_dist, depot_idx=None, knn=12, max_passes=30, budget_s=60.0, min_gain=2.0):
+    """
+    Pulido final con la distancia CAMINANDO por las calles (incluye el castigo por cruzar a la
+    banqueta de enfrente): 2-opt (voltear tramos) y mover bloques de 1-3 medidores, solo si se
+    camina menos. Quita cruces de calle innecesarios y vueltas en U. El parking queda al inicio y
+    al final. Determinista (tope de pasadas; el tiempo es solo un tope de seguridad).
+    """
+    import time as _t
+    seq = list(order0)
+    n = len(seq)
+    if n < 8 or node_dist is None:
+        return seq
+    N = node_dist.shape[0]
+    M = np.zeros((N + 1, N + 1))
+    M[:N, :N] = node_dist
+    if depot_idx is not None:
+        M[N, :N] = node_dist[depot_idx]
+        M[:N, N] = node_dist[:, depot_idx]
+    DEP = N
+    ext = [DEP] + seq + [DEP]
+    nb = np.argsort(node_dist, axis=1)[:, 1:knn + 1]
+    t0 = _t.time()
+    for _ in range(max_passes):
+        if _t.time() - t0 > budget_s:
+            break
+        improved = False
+        pos = {p: k for k, p in enumerate(ext)}
+        # 2-opt con vecinos cercanos
+        for i in range(0, len(ext) - 2):
+            a, b = ext[i], ext[i + 1]
+            if a == DEP and i != 0:
+                continue
+            for c in (nb[a] if a != DEP else nb[depot_idx] if depot_idx is not None else []):
+                j = pos.get(int(c))
+                if j is None or j <= i + 1 or j >= len(ext) - 1:
+                    continue
+                c_, d_ = ext[j], ext[j + 1]
+                g = M[a, b] + M[c_, d_] - M[a, c_] - M[b, d_]
+                if g > min_gain:
+                    ext[i + 1:j + 1] = ext[i + 1:j + 1][::-1]
+                    pos = {p: k for k, p in enumerate(ext)}
+                    b = ext[i + 1]
+                    improved = True
+        # mover bloques de 1-3 medidores a donde quedan de paso
+        for L in (1, 2, 3):
+            i = 1
+            while i + L <= len(ext) - 1:
+                seg = ext[i:i + L]
+                a, b = ext[i - 1], ext[i + L]
+                gain = M[a, seg[0]] + M[seg[-1], b] - M[a, b]
+                if gain <= min_gain:
+                    i += 1
+                    continue
+                rest = ext[:i] + ext[i + L:]
+                ri = np.array(rest)
+                ia, ib = ri[:-1], ri[1:]
+                dAB = M[ia, ib]
+                c_f = M[ia, seg[0]] + M[seg[-1], ib] - dAB
+                c_r = M[ia, seg[-1]] + M[seg[0], ib] - dAB
+                cost = np.minimum(c_f, c_r)
+                k = int(np.argmin(cost))
+                if gain - float(cost[k]) > min_gain:
+                    sg = seg if c_f[k] <= c_r[k] else seg[::-1]
+                    ext = rest[:k + 1] + sg + rest[k + 1:]
+                    improved = True
+                    continue
+                i += 1
+        if not improved:
+            break
+    return [p for p in ext if p != DEP]
+
+
+def relabel_moved_units(order, unit_of, xy, max_run=WALK_SPIKE_MAX_SEG):
+    """Tras quitar picos, un servicio (o montoncito) movido queda con la calle que se recorre en
+    ese momento; si no, contaría como "regreso a una calle ya hecha"."""
+    uo = list(unit_of)
+    o = list(order)
+    for _ in range(300):
+        runs = []                       # [inicio, fin(excl), etiqueta]
+        for k, p in enumerate(o):
+            if runs and uo[p] == runs[-1][2]:
+                runs[-1][1] = k + 1
+            else:
+                runs.append([k, k + 1, uo[p]])
+        from collections import Counter as _Cn
+        cnt = _Cn(r[2] for r in runs)
+        ch = False
+        for r in range(1, len(runs) - 1):
+            a0, a1, lab = runs[r]
+            if a1 - a0 > max_run or cnt[lab] < 2:
+                continue
+            pl, nl = runs[r - 1][2], runs[r + 1][2]
+            dp = float(np.hypot(*(xy[o[a0 - 1]] - xy[o[a0]])))
+            dn = float(np.hypot(*(xy[o[a1]] - xy[o[a1 - 1]])))
+            new = pl if dp <= dn else nl
+            for k in range(a0, a1):
+                uo[o[k]] = new
+            ch = True
+            break
+        if not ch:
+            break
+    return uo
 
 
 def count_street_returns(order, unit_of):
@@ -3558,6 +4020,7 @@ REFINE_MAX_PASSES = 2           # máximo de pasadas por calle (1 = entrar y sal
 JUMP_PENALTY_MIN = 2.0          # al elegir la ruta: minutos de castigo por cada brinco de más de 80 m
 LONG_JUMP_PENALTY_MIN = 4.0     # castigo extra por cada brinco de más de 150 m
 STREET_RETURN_PENALTY_MIN = 3.0 # castigo por cada vez que el orden REGRESA a una calle ya recorrida
+WALK_NET_MIN_PER_KM = 12.0      # minutos por km caminado de más por rodear manzanas / cruzar calles
 FRAG_PENALTY_MIN = 1.0          # castigo por cada punto % de "zonas partidas" (ver _fragmentacion)
 FRAG_RADIO_M = 70.0             # medidores a menos de esto son vecinos (misma cuadra o la de enfrente)
 FRAG_DESFASE = 0.30             # vecinos leídos con más de 30 % de la ruta de diferencia = zona partida
@@ -3643,11 +4106,13 @@ def refine_order_cap(order0, xy, key, lam=REFINE_STREET_CHANGE_M, cap=REFINE_MAX
             pos[seq[i]] = i
 
     improved = True
-    while improved and _t.time() - t0 < budget_s:
+    _passes = 0
+    while improved and _passes < REFINE_PASS_CAP and _t.time() - t0 < SAFETY_TIME_S:
+        _passes += 1
         improved = False
         # ---- 2-opt con listas de vecinos (la posición 0 = parking no se mueve)
         for a in list(seq[1:]):
-            if _t.time() - t0 > budget_s:
+            if _t.time() - t0 > SAFETY_TIME_S:
                 break
             for c in nb[a]:
                 i, j = sorted((pos[a], pos[c]))
@@ -3673,7 +4138,7 @@ def refine_order_cap(order0, xy, key, lam=REFINE_STREET_CHANGE_M, cap=REFINE_MAX
         # ---- mover bloques de 1..3 servicios junto a un vecino
         for L in (1, 2, 3):
             i = 1
-            while i + L <= n - 0 and _t.time() - t0 <= budget_s:
+            while i + L <= n - 0 and _t.time() - t0 <= SAFETY_TIME_S:
                 if i + L > n:
                     break
                 seg = seq[i:i + L]
@@ -3797,12 +4262,14 @@ def refine_runs(order0, xy, key, lam=REFINE_STREET_CHANGE_M, cap=REFINE_MAX_PASS
         return True
 
     improved = True
-    while improved and _t.time() - t0 < budget_s:
+    _passes = 0
+    while improved and _passes < REFINE_PASS_CAP and _t.time() - t0 < SAFETY_TIME_S:
+        _passes += 1
         improved = False
         n = len(seq)
         # ---- 2-opt entre tramos
         for i in range(1, n - 1):
-            if _t.time() - t0 > budget_s:
+            if _t.time() - t0 > SAFETY_TIME_S:
                 break
             for j in range(i + 1, n):
                 a = seq[i - 1]
@@ -3828,7 +4295,7 @@ def refine_runs(order0, xy, key, lam=REFINE_STREET_CHANGE_M, cap=REFINE_MAX_PASS
         # ---- mover bloques de 1..3 tramos
         for L in (1, 2, 3):
             i = 1
-            while i + L <= len(seq) and _t.time() - t0 <= budget_s:
+            while i + L <= len(seq) and _t.time() - t0 <= SAFETY_TIME_S:
                 n = len(seq)
                 blk = seq[i:i + L]
                 pred = seq[i - 1]
@@ -3953,8 +4420,12 @@ def _pause_free_fraction(ml, perfil: str) -> float:
     frac = 0.85 if perfil == "urbana" else 0.90
     try:
         import pandas as pd
+        pj = Path(getattr(ml, "store", "")) / "fraccion_sin_pausas.json"
         path = Path(getattr(ml, "store", "")) / "tramos_features.csv"
-        if path.exists():
+        fj = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
+        if fj.get("urbana" if perfil == "urbana" else "disperso"):
+            frac = float(fj["urbana" if perfil == "urbana" else "disperso"])
+        elif path.exists():
             df = pd.read_csv(path, usecols=["tipo_ruta", "delta_seg"])
             sub = df[df["tipo_ruta"] == "urbana"] if perfil == "urbana" else df[df["tipo_ruta"] != "urbana"]
             s = sub["delta_seg"].astype(float)
@@ -4090,8 +4561,79 @@ def _optimize_urban_streets(
     plan_cands = []
     base_hist = None
 
+    xy_walk = _nodes_xy(nodes)
+    depot_walk = xy_walk[park_idx] if park_idx is not None else None
+    # calles reales (OpenStreetMap): cuadra y banqueta de cada medidor + distancia caminando
+    osm_ctx = None
+    try:
+        import osm_calles
+        ways_ = osm_calles.get_ways(nodes)
+        if ways_:
+            osm_ctx = osm_calles.network_context(nodes, xy_walk, ways_, cross_pen=STREET_CROSS_PENALTY_M)
+        logger.info("🗺️ Calles reales: %s", "sí (%d medidores pegados a su calle)" % int(osm_ctx["snapped"].sum())
+                    if osm_ctx else "no disponibles; se usa la dirección")
+    except Exception as e:
+        logger.warning("calles reales (OpenStreetMap): %s", e)
+        osm_ctx = None
+    walk_dist = osm_ctx["dist"] if osm_ctx is not None else None
+
     def _add_plan_candidate(cid, label, p):
         o_ = p["order"]
+        # quitar los picos (meterse a la manzana o cruzar la calle por un servicio y regresar)
+        try:
+            o_fix, n_mov = repair_walk_spikes(o_, xy_walk, depot_xy=depot_walk,
+                                              node_dist=walk_dist, depot_idx=park_idx)
+            if n_mov and sorted(o_fix) == sorted(o_) and len(o_fix) == len(o_):
+                p = dict(p)
+                p["order"] = o_fix
+                p["walk_spikes_fixed"] = int(n_mov)
+                if p.get("unit_of"):
+                    p["unit_of"] = relabel_moved_units(o_fix, p["unit_of"], xy_walk)
+                logger.info("   · %s: %d picos de caminata corregidos (%.2f → %.2f km)", cid, n_mov,
+                            path_length_km(o_, nodes), path_length_km(o_fix, nodes))
+                o_ = o_fix
+        except Exception as e:
+            logger.warning("picos de caminata (%s): %s", cid, e)
+        if walk_dist is not None:
+            try:
+                o_pol = polish_walk_order(o_, walk_dist, depot_idx=park_idx)
+                if sorted(o_pol) == sorted(o_) and len(o_pol) == len(o_) and (park_idx is None or o_pol[0] == o_[0]):
+                    p = dict(p)
+                    p["order"] = o_pol
+                    if p.get("unit_of"):
+                        p["unit_of"] = relabel_moved_units(o_pol, p["unit_of"], xy_walk)
+                    o_ = o_pol
+            except Exception as e:
+                logger.warning("pulido por calles (%s): %s", cid, e)
+            try:
+                o_pk, n_pk = pickup_on_the_way(o_, walk_dist, depot_idx=park_idx)
+                if n_pk and sorted(o_pk) == sorted(o_) and len(o_pk) == len(o_) and (park_idx is None or o_pk[0] == o_[0]):
+                    p = dict(p)
+                    p["order"] = o_pk
+                    p["pickups"] = int(n_pk)
+                    if p.get("unit_of"):
+                        p["unit_of"] = relabel_moved_units(o_pk, p["unit_of"], xy_walk)
+                    o_ = o_pk
+            except Exception as e:
+                logger.warning("leer de paso (%s): %s", cid, e)
+            try:
+                if osm_ctx is not None:
+                    _ok = osm_ctx["snapped"]
+                    ukey = [(int(osm_ctx["cuadra"][i]), int(osm_ctx["lado"][i])) if _ok[i] else None
+                            for i in range(len(nodes))]
+                    o_mg, n_mg = merge_split_sidewalks(o_, walk_dist, ukey, depot_idx=park_idx)
+                    if n_mg and sorted(o_mg) == sorted(o_) and (park_idx is None or o_mg[0] == o_[0]):
+                        p = dict(p)
+                        p["order"] = o_mg
+                        if p.get("unit_of"):
+                            p["unit_of"] = relabel_moved_units(o_mg, p["unit_of"], xy_walk)
+                        o_ = o_mg
+            except Exception as e:
+                logger.warning("banquetas en dos pasadas (%s): %s", cid, e)
+        net_km = None
+        if walk_dist is not None:
+            oo = np.array(o_)
+            net_km = float(walk_dist[oo[:-1], oo[1:]].sum()) / 1000.0
         plan_cands.append({
             "id": cid, "label": label, "plan": p, "order": o_,
             "model_min": estimate_route_minutes(o_, nodes, ml, perfil, hour, dwell, parking, dens_early),
@@ -4100,13 +4642,40 @@ def _optimize_urban_streets(
             "jumps150": count_long_jumps(o_, nodes, thr_m=150.0),
             "returns": count_street_returns(o_, p["unit_of"]) if p.get("unit_of") else 0,
             "frag": _fragmentacion(o_, nodes),
+            "net_km": net_km,
         })
 
     # a) orden propio: calles completas, mínimo recorrido
     _add_plan_candidate(
         "street_blocks", "Por calles completas (cada calle de una sola pasada)",
-        plan_by_streets(nodes, parking_idx=park_idx, addresses=addr_list),
+        plan_by_streets(nodes, parking_idx=park_idx, addresses=addr_list, osm=osm_ctx),
     )
+    # a1) parking elegido por el lecturista (o en una orilla): armar el recorrido como si el parking
+    #     estuviera en el centro y luego "girarlo" para que empiece y termine en el parking elegido.
+    #     El recorrido es un circuito, así que girarlo no lo alarga; anclado en la orilla el armado
+    #     sale peor (1401 con parking en Yucatán: 11.0 km anclado vs 10.4 km girado).
+    if park_idx is not None:
+        try:
+            med_ = find_medoid_parking(nodes)
+            med_idx = next((i for i, nd in enumerate(nodes) if nd is med_), None)
+            if med_idx is not None and med_idx != park_idx:
+                p_med = plan_by_streets(nodes, parking_idx=med_idx, addresses=addr_list, osm=osm_ctx)
+                om_ = list(p_med["order"])
+                if sorted(om_) == list(range(len(nodes))):
+                    k_ = om_.index(park_idx)
+                    r1 = om_[k_:] + om_[:k_]
+                    r2 = [r1[0]] + r1[1:][::-1]
+                    def _closed(o):
+                        if walk_dist is not None:
+                            oo = np.array(o + [o[0]])
+                            return float(walk_dist[oo[:-1], oo[1:]].sum())
+                        return path_length_km(o + [o[0]], nodes)
+                    p_rot = dict(p_med)
+                    p_rot["order"] = min((r1, r2), key=_closed)
+                    _add_plan_candidate(
+                        "street_blocks_girado", "Por calles completas, girado para empezar en tu parking", p_rot)
+        except Exception as e:
+            logger.warning("recorrido girado al parking: %s", e)
     # a2) igual, pero sabiendo por dónde cortan camino los lecturistas (aprender_atajos.py)
     atajos_hoy = []
     try:
@@ -4120,7 +4689,7 @@ def _optimize_urban_streets(
         if atajos_hoy:
             _add_plan_candidate(
                 "street_blocks_atajos", "Por calles completas, usando los atajos de los lecturistas",
-                plan_by_streets(nodes, parking_idx=park_idx, addresses=addr_list,
+                plan_by_streets(nodes, parking_idx=park_idx, addresses=addr_list, osm=osm_ctx,
                                 shortcut_nodes=[(a_["i"], a_["j"]) for a_ in atajos_hoy]),
             )
     except Exception as e:
@@ -4172,11 +4741,8 @@ def _optimize_urban_streets(
             # Penalización creciente; cada intento CONTINÚA desde el anterior (no empieza de cero),
             # hasta que ninguna calle pase del tope de pasadas.
             for lam_ in (REFINE_STREET_CHANGE_M, 120.0, 170.0, 250.0, 400.0):
-                left_ = 7.0 - (time_mod.time() - t_ref)
-                if left_ <= 0.3:
-                    break
-                o1_ = refine_runs(cur_, xy_, key_, lam=lam_, cap=REFINE_MAX_PASSES, budget_s=min(2.5, left_ * 0.6))
-                o2_ = refine_order_cap(o1_, xy_, key_, lam=lam_, cap=REFINE_MAX_PASSES, budget_s=min(1.5, left_ * 0.4))
+                o1_ = refine_runs(cur_, xy_, key_, lam=lam_, cap=REFINE_MAX_PASSES)
+                o2_ = refine_order_cap(o1_, xy_, key_, lam=lam_, cap=REFINE_MAX_PASSES)
                 if sorted(o2_) != list(range(len(nodes))):
                     break
                 cur_ = o2_
@@ -4194,6 +4760,7 @@ def _optimize_urban_streets(
     except Exception as e:
         logger.warning("mejora del orden histórico: %s", e)
     for pc_ in plan_cands:
+        logger.info("   · candidato %s: %.2f km por calles", pc_["id"], pc_.get("net_km") or -1)
         logger.info("   · candidato %s: %.0f min (modelo) | %.2f km | saltos>80m=%d (>150m=%d) | regresos=%d | zonas partidas=%.1f%%",
                     pc_["id"], pc_["model_min"], pc_["km"], pc_["jumps"], pc_.get("jumps150", 0), pc_.get("returns", 0),
                     pc_.get("frag", 0.0))
@@ -4203,7 +4770,9 @@ def _optimize_urban_streets(
         c_["score"] = (c_["model_min"] + JUMP_PENALTY_MIN * c_["jumps"]
                        + LONG_JUMP_PENALTY_MIN * c_.get("jumps150", 0)
                        + STREET_RETURN_PENALTY_MIN * c_.get("returns", 0)
-                       + FRAG_PENALTY_MIN * c_.get("frag", 0.0))
+                       + FRAG_PENALTY_MIN * c_.get("frag", 0.0)
+                       # lo que el modelo no ve: rodear manzanas y cruzar calles (caminando por las calles reales)
+                       + (WALK_NET_MIN_PER_KM * max(0.0, c_["net_km"] - c_["km"]) if c_.get("net_km") else 0.0))
     chosen = min(plan_cands, key=lambda c_: (c_["score"], c_["jumps"]))
     plan = chosen["plan"]
     order = plan["order"]
@@ -4509,6 +5078,16 @@ def _optimize_urban_streets(
         "total_time_min": round(float(est_final), 1),
         "num_points": len(order),
     }]
+    # banqueta de cada servicio y cruces a la banqueta de enfrente (para el modo "Ver sentido")
+    try:
+        if osm_ctx is not None:
+            _ok, _ld, _wy = osm_ctx["snapped"], osm_ctx["lado"], osm_ctx["way"]
+            _rp = [str(getattr(nd, "rpu", "") or "").strip() for nd in nodes]
+            trips[0]["banqueta"] = {_rp[i]: int(_ld[i]) for i in range(len(nodes)) if _ok[i] and _rp[i]}
+            trips[0]["cruces"] = [[_rp[a], _rp[b]] for a, b in zip(order[:-1], order[1:])
+                                  if _ok[a] and _ok[b] and _wy[a] == _wy[b] and _ld[a] != _ld[b]]
+    except Exception as e:
+        logger.warning("banquetas para el mapa: %s", e)
     elapsed = time_mod.time() - t0
     logger.info("✅ %.2fs | 1 día | %d visitas | order=%s", elapsed, len(order), chosen["id"])
 
@@ -4566,7 +5145,7 @@ def _optimize_urban_streets(
             "model_calibration": round(calib, 3),
             "pause_free_fraction": round(pause_frac, 3),
             "n_loops": plan.get("n_loops", 0),
-            "street_source": plan.get("street_source", "geometria"),
+            "street_source": ("calles_reales" if osm_ctx is not None else plan.get("street_source", "geometria")),
         },
     }
 
@@ -4620,6 +5199,103 @@ def _check_input_gps(nodes: List[Node], ml) -> Optional[str]:
     )
     logger.warning(msg)
     return msg
+
+
+OUTLIER_GAP_M = 500.0        # un grupito a más de esto (en línea recta) del grupo principal = fuera de ruta
+OUTLIER_MAX_FRAC = 0.01      # ... y que sea chico (máx. 1 % de los servicios, mínimo 3)
+
+
+def detect_out_of_route(nodes, keep_idx=None, gap_m=OUTLIER_GAP_M):
+    """Servicios con GPS lejos del grupo de la ruta (p. ej. uno en la carretera a 3 km).
+    Se agrupan los servicios que están a menos de L metros entre sí (L se ajusta a la densidad
+    de la ruta, mínimo 150 m); los grupitos chicos a más de `gap_m` del grupo principal son
+    'fuera de ruta'. Devuelve [(índice, distancia al grupo principal en m)]."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+    n = len(nodes)
+    if n < 30:
+        return []
+    xy = _nodes_xy(nodes)
+    D = np.sqrt(((xy[:, None, :] - xy[None, :, :]) ** 2).sum(-1))
+    np.fill_diagonal(D, np.inf)
+    L = max(150.0, 6.0 * float(np.percentile(D.min(1), 90)))
+    k, lab = connected_components(csr_matrix(D <= L), directed=False)
+    if k <= 1:
+        return []
+    sizes = np.bincount(lab)
+    main = int(sizes.argmax())
+    main_idx = np.nonzero(lab == main)[0]
+    lim = max(3, int(OUTLIER_MAX_FRAC * n))
+    out = []
+    for c in range(k):
+        if c == main or sizes[c] > lim:
+            continue
+        idx = np.nonzero(lab == c)[0]
+        if keep_idx is not None and keep_idx in idx:
+            continue
+        g = float(D[np.ix_(idx, main_idx)].min())
+        if g >= gap_m:
+            out += [(int(i), g) for i in idx]
+    return out
+
+
+def _optimize_urban_with_outliers(request, nodes, *args):
+    """Arma la ruta SIN los servicios fuera de ruta y los deja al final, para que un GPS mal
+    puesto no deforme el orden de todo lo demás."""
+    keep = None
+    try:
+        if (getattr(request, "parking_mode", None) or "auto").strip().lower() == "user":
+            up = resolve_user_parking(nodes, request.parking_lat, request.parking_lon, request.parking_rpu)
+            keep = next((i for i, nd in enumerate(nodes) if nd is up), None)
+    except Exception:
+        keep = None
+    try:
+        outs = detect_out_of_route(nodes, keep_idx=keep)
+    except Exception as e:
+        logger.warning("fuera de ruta: %s", e)
+        outs = []
+    if not outs:
+        return _optimize_urban_streets(request, nodes, *args)
+    out_set = {i for i, _ in outs}
+    keep_map = [i for i in range(len(nodes)) if i not in out_set]
+    res = _optimize_urban_streets(request, [nodes[i] for i in keep_map], *args)
+    xy = _nodes_xy(nodes)
+    trips = res.get("trips") or []
+    for tr in trips:
+        tr["order"] = [keep_map[i] for i in tr.get("order", [])]
+    if trips:
+        last = trips[-1]
+        cur = last["order"][-1] if last["order"] else None
+        rest = sorted(out_set)
+        extra_min = 0.0
+        dwell = float(args[7]) if len(args) > 7 else 0.5
+        while rest:
+            if cur is None:
+                nxt = rest[0]
+            else:
+                nxt = min(rest, key=lambda j: float(np.hypot(*(xy[j] - xy[cur]))))
+            d_m = float(np.hypot(*(xy[nxt] - xy[cur]))) if cur is not None else 0.0
+            extra_min += (d_m / 70.0 if d_m < 400 else d_m / 300.0) + dwell   # lejos: se va en vehículo
+            last["order"].append(nxt)
+            rest.remove(nxt)
+            cur = nxt
+        last["num_points"] = len(last["order"])
+        if last.get("total_time_min") is not None:
+            last["total_time_min"] = round(float(last["total_time_min"]) + extra_min, 1)
+    fr = [{"rpu": str(getattr(nodes[i], "rpu", "") or ""), "direccion": getattr(nodes[i], "direccion", None),
+           "lat": float(nodes[i].lat), "lon": float(nodes[i].lon), "distancia_m": round(g)} for i, g in outs]
+    res["fuera_de_ruta"] = fr
+    res["total_nodes"] = len(nodes)
+    res["total_visits"] = sum(len(t.get("order", [])) for t in trips)
+    res["unique_ids"] = len({i for t in trips for i in t.get("order", [])})
+    lista = "; ".join(f"{x['rpu']} ({x['direccion'] or 'sin dirección'}, a {x['distancia_m'] / 1000:.1f} km)" for x in fr[:8])
+    msg = (f"📍 {len(fr)} servicio(s) fuera de ruta: su GPS cae lejos del resto de la ruta. "
+           f"Se dejaron al FINAL del recorrido para que no deformen el orden: {lista}"
+           f"{' …' if len(fr) > 8 else ''}. Revisa si su ubicación está mal o si son de otra ruta.")
+    dec = res.setdefault("decision", {})
+    dec.setdefault("warnings", []).append(msg)
+    logger.info(msg)
+    return res
 
 
 @app.post("/optimize")
@@ -4693,7 +5369,7 @@ async def optimize_routes(request: OptimizeRequest):
         # ----- Urbana: orden por CALLES completas -----
         if perfil == "urbana" and USE_STREET_PLANNER:
             try:
-                return _optimize_urban_streets(
+                return _optimize_urban_with_outliers(
                     request, nodes, ml, tipo_ruta, perfil, hour,
                     budget, max_allowed, budget_src, dwell, dwell_src,
                     hist_span, spatial, t0,

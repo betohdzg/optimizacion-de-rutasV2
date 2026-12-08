@@ -17,6 +17,7 @@ origen_datos.txt
 
 # ===== Bitácoras y temporales =====
 *_log.txt
+auto_entrenar_error.txt
 sync_log.txt
 ultimo_entrenamiento.txt
 __pycache__/
@@ -25,3 +26,11 @@ venv/
 *.bak
 backend/ml_rutas/catalogos/
 .tmp.driveupload/
+
+# ===== Respaldos y mapas de revisión (traen RPU, direcciones y GPS de CFE) =====
+_respaldo*/
+_respaldos/
+mapas_revision/
+frontend/revision_*.html
+frontend/revision_*.json
+*.old.txt
